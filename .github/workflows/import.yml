@@ -1,0 +1,24 @@
+name: Import bundle
+on:
+  push:
+    paths:
+      - .github/workflows/import.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify bundle
+        run: |
+          curl -fsSL "https://pomf2.lain.la/f/uupd3e6y.lua" -o VoidwareNew.lua
+          test "$(wc -c < VoidwareNew.lua)" = "613192"
+          echo "2506929f12f642327be7eb29ce5a0938b0f5acb20b9d2d3907cd331cf44360b5  VoidwareNew.lua" | sha256sum -c -
+      - name: Commit bundle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VoidwareNew.lua
+          git commit -m "Update VoidwareNew.lua to 2.5.1"
+          git push
