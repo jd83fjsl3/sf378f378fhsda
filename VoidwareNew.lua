@@ -11,8 +11,8 @@
 	   Code files are refreshed when the copy on disk differs from the bundle.
 	   profiles/gui.txt, the profiles marker and commit marker files are only written when missing.
 	2. Writes the deployed VW-Add loader (patched only to read embedded files first) to
-	   voidware_libraries/loader2.lua and starts it. The VW-Add loader shows the normal boot screen,
-	   loads the embedded VWExtra UI loader library, then runs the embedded VWRewrite NewMainScript.lua.
+	   voidware_libraries/loader2.lua and starts it. The VW-Add loader runs the small loading screen
+	   from build_new/loader_ui.lua, then runs the embedded VWRewrite NewMainScript.lua.
 	3. Embedded VW-Add copies of inkgame/inkgame2, nightsintheforest/nightsintheforest2, forsaken,
 	   animepixellegends, thingy2 and the thin loader.lua are served when the loader asks for them
 	   by URL. VW-Add loader2.lua URLs return the patched loader stored in this bundle. The
@@ -30,7 +30,7 @@
 	   profile list URLs locally.
 
 	CONTENTS OF THIS BUILD
-	- 25 files, 3091 KB raw (23 text/Lua entries, 2 base64 entries).
+	- 25 files, 3092 KB raw (23 text/Lua entries, 2 base64 entries).
 	- Small default build. Embedded VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, guis/rise.lua, README.md, LICENSE, allowlist.json, blacklist.json, loadstring, README/vapelogo-dark.png, README/vapelogo-white.png. Other VWRewrite files (libraries/, games/, loader.lua) are not embedded; the deployed code downloads them from the official CDN/GitHub when it needs them (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Obfuscated upstream files are embedded unchanged, except VWExtra/libraries/loader.lua:
@@ -1245,34 +1245,43 @@ local function accentColor(colors)
 	return nil
 end
 
-local function guiParent()
-	local ok, parent = pcall(function()
-		if type(gethui) == "function" then
-			local hui = gethui()
-			if hui ~= nil then
-				return hui
+local function guiParents()
+	local parents = {}
+	local function add(parent)
+		if parent == nil then
+			return
+		end
+		for _, existing in ipairs(parents) do
+			if existing == parent then
+				return
 			end
 		end
-		return game:GetService("CoreGui")
-	end)
-	if ok and parent ~= nil then
-		return parent
+		parents[#parents + 1] = parent
 	end
-	local ok2, parent2 = pcall(function()
-		return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+	pcall(function()
+		if type(gethui) == "function" then
+			add(gethui())
+		end
 	end)
-	if ok2 then
-		return parent2
-	end
-	return nil
+	pcall(function()
+		add(game:GetService("CoreGui"))
+	end)
+	pcall(function()
+		local players = game:GetService("Players")
+		local localPlayer = players and players.LocalPlayer
+		if localPlayer == nil then
+			return
+		end
+		if type(localPlayer.WaitForChild) == "function" then
+			add(localPlayer:WaitForChild("PlayerGui", 5))
+		elseif type(localPlayer.FindFirstChild) == "function" then
+			add(localPlayer:FindFirstChild("PlayerGui"))
+		end
+	end)
+	return parents
 end
 
 local function buildGui(colors, sicon)
-	local parent = guiParent()
-	if parent == nil then
-		return nil
-	end
-
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "VoidwareLoader"
 	gui.ResetOnSpawn = false
@@ -1359,12 +1368,26 @@ local function buildGui(colors, sicon)
 		image.Parent = card
 	end
 
-	gui.Parent = parent
+	local attached = false
+	for _, parent in ipairs(guiParents()) do
+		local ok = pcall(function()
+			gui.Parent = parent
+		end)
+		if ok and gui.Parent ~= nil then
+			attached = true
+			break
+		end
+	end
+	if not attached then
+		pcall(function()
+			gui:Destroy()
+		end)
+		return nil
+	end
 	return {
 		gui = gui,
 		status = status,
 		fill = fill,
-		accent = accent,
 	}
 end
 
@@ -1427,7 +1450,6 @@ function Library:Loader(sicon)
 		_gui = parts and parts.gui or nil,
 		_status = parts and parts.status or nil,
 		_fill = parts and parts.fill or nil,
-		_accent = parts and parts.accent or nil,
 		_callback = nil,
 	}, Loader)
 	return loader
