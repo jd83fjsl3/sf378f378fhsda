@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.5.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.5.1
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -18,9 +18,21 @@
 	   NewMainScript.lua, main.lua, guis/new.lua and games/universal.lua.
 	   Code files are refreshed when the copy on disk differs from the bundle.
 	   games/universal.lua is patched: it does not load the Luraph-obfuscated thingy2.lua helper
-	   in a background task. profiles/gui.txt is set to "new" (the plain GitHub old/rise GUI
+	   in a background task, and it initializes/guards whitelist.data.BlacklistedUsers (the
+	   plain file read it without creating it, which threw a console error with the player's
+	   UserId every 10 seconds). profiles/gui.txt is set to "new" (the plain GitHub old/rise GUI
 	   files do not compile, and the plain NewMainScript also writes "new"). The profiles
 	   marker and commit marker files are only written when missing.
+	   Before the plain code runs, stale cached scripts are removed from vape/games/ (all .lua
+	   files except the embedded universal.lua), vape/guis/ (all .lua files except new.lua),
+	   vape/libraries/ and vape/loader.lua. In local-first mode the plain NewMainScript would
+	   otherwise read old cached copies (for example Luraph v15.2 game scripts saved by an
+	   earlier official Voidware run) instead of the plain GitHub files. The cleanup merges
+	   listfiles() results with a known-name list in one deduplicated pass, so known stale
+	   scripts are still removed if listfiles is missing or fails for a folder. If delfile is
+	   missing or fails, the stale file is overwritten with a small plain-Lua loader for the
+	   GitHub copy. shared.CustomCommit is cleared in local-first mode so the plain commit pin
+	   (070e9657...) cannot be bypassed by a leftover value.
 	2. Writes the deployed VW-Add loader (patched to read embedded files first) to
 	   voidware_libraries/loader2.lua and starts it. The VW-Add loader runs the small loading screen
 	   from build_new/loader_ui.lua, then runs the embedded plain-Lua NewMainScript.lua.
@@ -46,6 +58,8 @@
 	- 15 files, 575 KB raw (15 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua. Other VWRewrite files (libraries/, other games/, loader.lua) are not embedded; the plain code downloads them from GitHub when it needs them (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
+	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
+	  removed before the plain NewMainScript runs, so old cached Luraph copies cannot execute.
 	- There is no Luraph-obfuscated code in this default build. The startup path and every
 	  main-script URL the loader can select are plain Lua.
 	- The deployed loader2.lua (plain Lua) is patched: its 2 URL fetches use __vwFetch first
@@ -79,7 +93,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.5.0"
+local BUNDLE_VERSION = "2.5.1"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -8395,7 +8409,7 @@ entitylib = loadstring(game:HttpGet("https://raw.githubusercontent.com/VapeVoidw
 local whitelist = {
 	alreadychecked = {},
 	customtags = {},
-	data = {WhitelistedUsers = {}},
+	data = {WhitelistedUsers = {}, BlacklistedUsers = {}},
 	hashes = setmetatable({}, {
 		__index = function(_, v)
 			return hash and hash.sha512(v..'SelfReport') or ''
@@ -8972,7 +8986,7 @@ run(function()
 				return true
 			end--]]
 
-			if whitelist.data.BlacklistedUsers[tostring(lplr.UserId)] then
+			if whitelist.data.BlacklistedUsers and whitelist.data.BlacklistedUsers[tostring(lplr.UserId)] then
 				task.spawn(lplr.kick, lplr, whitelist.data.BlacklistedUsers[tostring(lplr.UserId)])
 				return true
 			end
@@ -18411,17 +18425,125 @@ local function vapeRequest(scripturl)
 	return res
 end
 
+-- Some executors still have cached scripts from earlier official Voidware runs in vape/games/,
+-- vape/guis/ or vape/libraries/ (the deployed files are Luraph-obfuscated). In local-first mode
+-- (shared.VoidDev = true) the plain NewMainScript would read those stale local files instead of
+-- the plain GitHub files, and the cached Luraph code can fail (for example "attempt to index nil
+-- with 'wrap'"). Remove stale cached scripts before the plain code runs; keep only the embedded
+-- files that syncEmbeddedFiles() just refreshed.
+local CLEAN_SOURCE_COMMIT = "070e96570036b2836b10f3581c88bd452f722c26"
+local PROTECTED_LOCAL_SCRIPTS = {
+	["vape/games/universal.lua"] = true,
+	["vape/guis/new.lua"] = true,
+	["vape/NewMainScript.lua"] = true,
+	["vape/main.lua"] = true,
+}
+-- Fallback list for executors without listfiles(). These are the game/UI script names used by
+-- the deployed (December 2026) and plain GitHub VWRewrite trees.
+local KNOWN_CACHED_SCRIPTS = {
+	"games/11156779721.lua", "games/11630038968.lua", "games/12011959048.lua",
+	"games/123804558118054.lua", "games/125009265613167.lua", "games/131465939650733.lua",
+	"games/13246639586.lua", "games/14191889582.lua", "games/14662411059.lua",
+	"games/5938036553.lua", "games/606849621.lua", "games/6872265039.lua",
+	"games/6872274481.lua", "games/79695841807485.lua", "games/8444591321.lua",
+	"games/8542259458.lua", "games/8542275097.lua", "games/8560631822.lua",
+	"games/8592115909.lua", "games/8768229691.lua", "games/8951451142.lua",
+	"games/99567941238278.lua", "games/CE6872265039.lua", "games/CE6872274481.lua",
+	"games/VW126509999114328.lua", "games/VW6872265039.lua", "games/VW6872274481.lua",
+	"games/VW79546208627805.lua", "games/VWUniversal.lua",
+	"guis/old.lua", "guis/rise.lua",
+	"loader.lua",
+}
+
+local function baseName(path)
+	return tostring(path):match("([^/\\]+)$") or tostring(path)
+end
+
+local function replaceStaleScript(path, rel)
+	if type(delfile) == "function" then
+		pcall(delfile, path)
+	end
+	if not isfile(path) then
+		return true
+	end
+	-- delfile is missing or failed: overwrite the stale file with a tiny plain-Lua loader for
+	-- the upstream GitHub copy. The old cached content can no longer run.
+	local url = "https://raw.githubusercontent.com/VapeVoidware/VWRewrite/" .. CLEAN_SOURCE_COMMIT .. "/" .. rel
+	local stub = "-- Replaced by VoidwareNew: cached copy replaced with the plain GitHub file.\n"
+		.. "return loadstring(game:HttpGet(\"" .. url .. "\", true))()\n"
+	local ok = pcall(writefile, path, stub)
+	return ok and isfile(path)
+end
+
+local function addCandidate(candidates, rel, path)
+	if PROTECTED_LOCAL_SCRIPTS["vape/" .. rel:lower()] then
+		return
+	end
+	if not isfile(path) then
+		return
+	end
+	local key = rel:lower()
+	if candidates[key] == nil then
+		-- Keep the original case for the GitHub URL (CE..., VW..., ...).
+		candidates[key] = { rel = rel, path = path }
+	end
+end
+
+local function collectFolderCandidates(candidates, folder, relPrefix)
+	if type(listfiles) ~= "function" then
+		return
+	end
+	local ok, items = pcall(listfiles, folder)
+	if not ok or type(items) ~= "table" then
+		return
+	end
+	for _, item in ipairs(items) do
+		local itemPath = tostring(item)
+		local name = baseName(itemPath)
+		if name:lower():sub(-4) == ".lua" then
+			local path = folder .. "/" .. name
+			if not isfile(path) and isfile(itemPath) then
+				path = itemPath
+			end
+			addCandidate(candidates, relPrefix .. name, path)
+		end
+	end
+end
+
+local function cleanStaleScripts()
+	local candidates = {}
+	-- Always check the known deployed/plain script names, even when listfiles() is missing,
+	-- throws, or only works for some folders. The lowercase key of candidates deduplicates
+	-- names that also come from listfiles().
+	for _, rel in ipairs(KNOWN_CACHED_SCRIPTS) do
+		addCandidate(candidates, rel, "vape/" .. rel)
+	end
+	collectFolderCandidates(candidates, "vape/games", "games/")
+	collectFolderCandidates(candidates, "vape/guis", "guis/")
+	collectFolderCandidates(candidates, "vape/libraries", "libraries/")
+	local removed = 0
+	for _, candidate in pairs(candidates) do
+		if replaceStaleScript(candidate.path, candidate.rel) then
+			removed = removed + 1
+		end
+	end
+	return removed
+end
+
 -- Do not hook game.HttpGet, game.HttpGetAsync or any other game function. Voidware checks
 -- game.HttpGet and stops with "a hook on game.HttpGet was detected" when it is wrapped.
 -- Embedded files are served only through vapeGithubRequest and __vwFetch (patched loader2.lua).
 local written, kept = syncEmbeddedFiles()
+local cleanedScripts = cleanStaleScripts()
 
 if type(shared) == "table" then
 	if OPTIONS.offlineDevMode ~= false then
 		-- Local-first mode (default): the bundled plain NewMainScript reads the embedded files
-		-- from vape/ and downloads files that are not embedded from GitHub.
+		-- from vape/ and downloads files that are not embedded from GitHub. Clear a leftover
+		-- CustomCommit so the plain commit pin (070e9657...) cannot be bypassed.
 		shared.VoidDev = true
 		shared.VapeDeveloper = true
+		shared.CustomCommit = nil
 	else
 		-- Clear flags from an earlier run: the plain NewMainScript then deletes the local copies
 		-- and downloads the upstream files (including the unpatched universal.lua).
@@ -18439,6 +18561,7 @@ if env and type(env.shared) == "table" then
 	if OPTIONS.offlineDevMode ~= false then
 		env.shared.VoidDev = true
 		env.shared.VapeDeveloper = true
+		env.shared.CustomCommit = nil
 	else
 		env.shared.VoidDev = nil
 		env.shared.VapeDeveloper = nil
@@ -18461,6 +18584,7 @@ end)
 
 if type(shared) == "table" then
 	shared.VoidwareNewEmbeddedFiles = written
+	shared.VoidwareNewCleanedScripts = cleanedScripts
 end
 
 local okSource, source = pcall(readfile, LOADER_PATH)
