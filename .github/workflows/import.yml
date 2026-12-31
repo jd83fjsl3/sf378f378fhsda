@@ -1,0 +1,22 @@
+name: import
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import bundle
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o VoidwareNew.lua "https://pomf2.lain.la/f/3rj9ew1t.lua"
+          echo "b992eac4334cb48c6b547f7f2ea2382db912f95222e8bf9c4552d6c50f3d0113  VoidwareNew.lua" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VoidwareNew.lua
+          if git diff --cached --quiet; then echo "already current"; else git commit -m "Update bundle"; git push; fi
