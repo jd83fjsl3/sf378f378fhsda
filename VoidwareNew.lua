@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.8.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.8.1
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1074 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1075 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.8.0"
+local BUNDLE_VERSION = "2.8.1"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -6447,7 +6447,9 @@ function mainapi:Load(skipgui, profile)
 				object.ListEnabled = v.ListEnabled or {}
 				object:ChangeValue()
 			end
-			object.Object.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+			if v.Position then
+				object.Object.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+			end
 		end
 
 		for i, v in savedata.Modules do
@@ -6475,8 +6477,10 @@ function mainapi:Load(skipgui, profile)
 				end
 				object:Toggle(true)
 			end
-			object:SetBind(v.Bind)
-			object.Object.Bind.Visible = #v.Bind > 0
+			if type(v.Bind) == "table" then
+				object:SetBind(v.Bind)
+				object.Object.Bind.Visible = #v.Bind > 0
+			end
 		end
 
 		for i, v in savedata.Legit do
@@ -16736,7 +16740,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.8.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.8.1 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -20006,7 +20010,9 @@ local kitorder = {
 
 local sortmethods = {
 	Damage = function(a, b)
-		return a.Entity.Character:GetAttribute('LastDamageTakenTime') < b.Entity.Character:GetAttribute('LastDamageTakenTime')
+		local at = a.Entity.Character and tonumber(a.Entity.Character:GetAttribute('LastDamageTakenTime')) or 0
+		local bt = b.Entity.Character and tonumber(b.Entity.Character:GetAttribute('LastDamageTakenTime')) or 0
+		return at < bt
 	end,
 	Threat = function(a, b)
 		return getStrength(a.Entity) > getStrength(b.Entity)
@@ -20015,7 +20021,7 @@ local sortmethods = {
 		return (a.Entity.Player and kitorder[a.Entity.Player:GetAttribute('PlayingAsKit')] or 0) > (b.Entity.Player and kitorder[b.Entity.Player:GetAttribute('PlayingAsKit')] or 0)
 	end,
 	Health = function(a, b)
-		return a.Entity.Health < b.Entity.Health
+		return (tonumber(a.Entity.Health) or 0) < (tonumber(b.Entity.Health) or 0)
 	end,
 	Angle = function(a, b)
 		local selfrootpos = entitylib.character.RootPart.Position
