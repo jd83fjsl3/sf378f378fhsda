@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.12.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.13.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1094 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1113 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.12.0"
+local BUNDLE_VERSION = "2.13.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -11284,7 +11284,7 @@ run(function()
 					local attacked = {}
 					if interest then
 						local plrs = entitylib.AllPosition({
-							Range = SwingRange.Value,
+							Range = math.clamp(SwingRange.Value, 1, 25),
 							Wallcheck = Targets.Walls.Enabled or nil,
 							Part = 'RootPart',
 							Players = Targets.Players.Enabled,
@@ -11303,7 +11303,7 @@ run(function()
 								
 								table.insert(attacked, {
 									Entity = v,
-									Check = delta.Magnitude > AttackRange.Value and BoxSwingColor or BoxAttackColor
+									Check = delta.Magnitude > math.clamp(AttackRange.Value, 1, 25) and BoxSwingColor or BoxAttackColor
 								})
 								targetinfo.Targets[v] = tick() + 1
 								
@@ -11313,7 +11313,7 @@ run(function()
 								end
 	
 								if Lunge.Enabled and tool.GripUp.X == 0 then break end
-								if delta.Magnitude > AttackRange.Value then continue end
+								if delta.Magnitude > math.clamp(AttackRange.Value, 1, 25) then continue end
 								
 								Overlay.FilterDescendantsInstances = {v.Character}
 								for _, part in game.Workspace:GetPartBoundsInBox(v.RootPart.CFrame, Vector3.new(4, 4, 4), Overlay) do
@@ -11366,7 +11366,7 @@ run(function()
 	SwingRange = Killaura:CreateSlider({
 		Name = 'Swing range',
 		Min = 1,
-		Max = 30,
+		Max = 25,
 		Default = 13,
 		Suffix = function(val)
 			return val == 1 and 'stud' or 'studs'
@@ -11375,7 +11375,7 @@ run(function()
 	AttackRange = Killaura:CreateSlider({
 		Name = 'Attack range',
 		Min = 1,
-		Max = 30,
+		Max = 25,
 		Default = 13,
 		Suffix = function(val)
 			return val == 1 and 'stud' or 'studs'
@@ -16863,13 +16863,17 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.12.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.13.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
 -- bloom, sun rays, weather particles and a matching menu colour. This plain-Lua
 -- remake adds a dedicated Sunset preset (the official preset list has no Sunset
 -- entry) and restores every original lighting property when it turns off.
+--
+-- Build 2.13.0 turns the Sunset preset into a real-time 24/7 shader that follows
+-- the local clock: warm day, the original sunset at dusk, and a dark starry
+-- night with animated northern lights and a dimmer, cooler look.
 --
 -- Presets: Sunset (default), Golden Hour, Photoreal, Midnight, Nebula,
 -- Neon City, Storm, Winter, Sakura, Inferno, Noir, Competitive.
@@ -17054,12 +17058,16 @@ run(function()
 
 	local PRESETS = {}
 
-	-- New flagship preset. A full sunset: the FlamingSunset skybox with a warm, hazy
-	-- atmosphere, pink-lit clouds, soft long shadows, golden bloom and sun rays, plus
-	-- glowing embers and sunlit dust drifting around the camera.
+	-- New flagship preset. A full 24/7 shader: by day the FlamingSunset skybox with
+	-- warm light and pink clouds, at dusk the original warm sunset look (hazy
+	-- atmosphere, golden bloom and sun rays, glowing embers and sunlit dust), and
+	-- at night a dark Galaxy sky with stars, a moon and moving northern lights.
+	-- The values below are the 17.9 dusk look; the real-time cycle is defined
+	-- after the presets in SUNSET_CYCLE and sampled by applySunsetCycle.
 	PRESETS.Sunset = {
 		accent = RGB(255, 138, 72),
 		time = 17.9,
+		dynamic = true,
 		lighting = {
 			Brightness = 2.05,
 			Ambient = RGB(58, 36, 50),
@@ -17277,6 +17285,141 @@ run(function()
 		grade = { Brightness = 0.02, Contrast = 0.1, Saturation = 0.12, TintColor = RGB(255, 255, 255) },
 		bloom = { Intensity = 0.25, Size = 18, Threshold = 2 },
 	}
+
+	-- ------------------------------------------------------------------------
+	-- 24/7 Sunset cycle: the Sunset preset follows the real local clock.
+	-- Day (9:00-15:36), the original sunset look at dusk (17:54) and a dark
+	-- night (19:54-4:36) with a starry sky and animated northern lights. The
+	-- properties blend smoothly between keyframes and update in real time.
+	-- ------------------------------------------------------------------------
+	local SUNSET_DAY = {
+		night = 0,
+		embers = 0.3,
+		dust = 1,
+		lighting = {
+			Brightness = 2.35,
+			Ambient = RGB(72, 60, 68),
+			OutdoorAmbient = RGB(172, 142, 138),
+			ColorShift_Top = RGB(255, 222, 180),
+			ColorShift_Bottom = RGB(104, 82, 96),
+			ShadowSoftness = 0.18,
+			ExposureCompensation = 0.05,
+		},
+		atmosphere = { Density = 0.3, Offset = 0.22, Color = RGB(255, 214, 176), Decay = RGB(168, 130, 136), Glare = 0.32, Haze = 1.7 },
+		clouds = { Cover = 0.58, Density = 0.48, Color = RGB(255, 236, 218) },
+		grade = { Brightness = 0.01, Contrast = 0.1, Saturation = 0.14, TintColor = RGB(255, 242, 228) },
+		bloom = { Intensity = 0.5, Size = 26, Threshold = 1.25 },
+		rays = { Intensity = 0.07, Spread = 0.65 },
+	}
+	-- Dusk reuses the PRESETS.Sunset look so the original sunset values have one owner.
+	local SUNSET_DUSK = {
+		night = 0,
+		embers = 1,
+		dust = 1,
+		lighting = PRESETS.Sunset.lighting,
+		atmosphere = PRESETS.Sunset.atmosphere,
+		clouds = PRESETS.Sunset.clouds,
+		grade = PRESETS.Sunset.grade,
+		bloom = PRESETS.Sunset.bloom,
+		rays = PRESETS.Sunset.rays,
+	}
+	local SUNSET_NIGHT = {
+		night = 1,
+		embers = 0.15,
+		dust = 0.35,
+		lighting = {
+			Brightness = 1.15,
+			Ambient = RGB(14, 20, 42),
+			OutdoorAmbient = RGB(42, 58, 110),
+			ColorShift_Top = RGB(120, 150, 235),
+			ColorShift_Bottom = RGB(6, 8, 26),
+			ShadowSoftness = 0.22,
+			ExposureCompensation = 0.32,
+		},
+		atmosphere = { Density = 0.42, Offset = 0.14, Color = RGB(26, 44, 92), Decay = RGB(8, 12, 34), Glare = 0, Haze = 1 },
+		clouds = { Cover = 0.38, Density = 0.3, Color = RGB(22, 32, 62) },
+		grade = { Brightness = 0.02, Contrast = 0.16, Saturation = 0.02, TintColor = RGB(196, 214, 255) },
+		bloom = { Intensity = 0.75, Size = 26, Threshold = 0.9 },
+		rays = { Intensity = 0.02, Spread = 0.4 },
+	}
+	-- Keyframe hours: 0-4.6 night, 6.4 dusk, 9-15.6 day, 17.9 the original Sunset
+	-- look, 19.9-24 night. Night factor 1 means full northern lights.
+	local SUNSET_CYCLE = {
+		{ hour = 0, profile = SUNSET_NIGHT },
+		{ hour = 4.6, profile = SUNSET_NIGHT },
+		{ hour = 6.4, profile = SUNSET_DUSK },
+		{ hour = 9, profile = SUNSET_DAY },
+		{ hour = 15.6, profile = SUNSET_DAY },
+		{ hour = 17.9, profile = SUNSET_DUSK },
+		{ hour = 19.9, profile = SUNSET_NIGHT },
+		{ hour = 24, profile = SUNSET_NIGHT },
+	}
+
+	local function clampNumber(value, low, high)
+		return math.max(low, math.min(high, value))
+	end
+
+	local function lerpValue(a, b, alpha)
+		if type(a) == "number" and type(b) == "number" then
+			return a + (b - a) * alpha
+		end
+		if typeof(a) == "Color3" and typeof(b) == "Color3" then
+			return a:Lerp(b, alpha)
+		end
+		return a
+	end
+
+	local function blendValues(a, b, alpha)
+		local out = {}
+		for key, value in pairs(a) do
+			if type(value) == "table" then
+				out[key] = blendValues(value, b[key] or value, alpha)
+			else
+				out[key] = lerpValue(value, b[key] ~= nil and b[key] or value, alpha)
+			end
+		end
+		return out
+	end
+
+	-- Returns the day/dusk/night blended look for an hour from 0 to 24.
+	local function sampleSunsetCycle(clock)
+		clock = (tonumber(clock) or 12) % 24
+		local low, high = SUNSET_CYCLE[1], SUNSET_CYCLE[#SUNSET_CYCLE]
+		for i = 1, #SUNSET_CYCLE - 1 do
+			local a, b = SUNSET_CYCLE[i], SUNSET_CYCLE[i + 1]
+			if clock >= a.hour and clock <= b.hour then
+				low, high = a, b
+				break
+			end
+		end
+		local span = high.hour - low.hour
+		local alpha = span > 0 and clampNumber((clock - low.hour) / span, 0, 1) or 0
+		if alpha <= 0 then return low.profile end
+		if alpha >= 1 then return high.profile end
+		alpha = alpha * alpha * (3 - 2 * alpha)
+		return blendValues(low.profile, high.profile, alpha)
+	end
+
+	-- Local clock in hours (0-24). Falls back to DateTime, then to 12:00 noon.
+	local function getRealtimeClock()
+		local hour, minute, second = 12, 0, 0
+		local ok = pcall(function()
+			local now = os.date("*t")
+			hour = tonumber(now.hour) or 12
+			minute = tonumber(now.min) or 0
+			second = tonumber(now.sec) or 0
+		end)
+		if not ok then
+			pcall(function()
+				local now = DateTime.now():ToLocalTime()
+				hour = tonumber(now.Hour) or 12
+				minute = tonumber(now.Minute) or 0
+				second = tonumber(now.Second) or 0
+			end)
+		end
+		local clock = (hour % 24) + (minute % 60) / 60 + (second % 60) / 3600
+		return clampNumber(clock, 0, 23.999999)
+	end
 
 	-- ------------------------------------------------------------------------
 	-- Property tracker: remembers original values and keeps the preset applied
@@ -17550,6 +17693,368 @@ run(function()
 		end)
 	end
 
+	-- Applies the 24/7 Sunset preset for the current time and starts its
+	-- real-time loop. Day is bright and warm, dusk is the original Sunset look,
+	-- and night has a dark starry sky with a moon and moving northern lights.
+	-- Everything follows the local clock; with Preset Time off it follows the
+	-- game's own ClockTime instead.
+	local function applySunsetCycle(preset)
+		local reflectionStrength = tonumber(Reflections.Value) or 1
+		local quality = Quality.Value or "High"
+		local reflectionScale = QUALITY_REFLECTIONS[quality] or 1
+		local particleScale = QUALITY_PARTICLES[quality] or 1
+
+		local function clockNow()
+			if PresetTime.Enabled then
+				return getRealtimeClock()
+			end
+			return tonumber(lightingService.ClockTime) or 12
+		end
+
+		activeReflectionScale = reflectionScale
+
+		setTracked(lightingService, "EnvironmentSpecularScale", function() return reflectionStrength * reflectionScale end)
+		watchProperty(lightingService, "EnvironmentSpecularScale")
+		setTracked(lightingService, "EnvironmentDiffuseScale", 1)
+		watchProperty(lightingService, "EnvironmentDiffuseScale")
+		setTracked(lightingService, "GlobalShadows", true)
+		watchProperty(lightingService, "GlobalShadows")
+
+		if RealtimeLighting.Enabled then
+			local hasStyle, realistic = pcall(function() return Enum.LightingStyle.Realistic end)
+			setTracked(lightingService, "Technology", Enum.Technology.Future)
+			if hasStyle and realistic then
+				setTracked(lightingService, "LightingStyle", realistic)
+			end
+			setTracked(lightingService, "PrioritizeLightingQuality", true)
+			if MATERIAL then
+				setTracked(MATERIAL, "Use2022Materials", true)
+			end
+		end
+
+		local atmosphere = lightingService:FindFirstChildOfClass("Atmosphere")
+		if not atmosphere then
+			atmosphere = newObject("Atmosphere", {}, lightingService)
+		end
+
+		local existingSky = lightingService:FindFirstChildOfClass("Sky")
+		if existingSky then
+			setTracked(existingSky, "Parent", function() return nil end)
+		end
+		-- Three skies: the default clear day sky, the preset sunset skybox at
+		-- dusk and dawn, and the Galaxy starry night sky with a larger moon.
+		local daySky = newObject("Sky", { StarCount = 0, SunAngularSize = 14, CelestialBodiesShown = true }, lightingService)
+		local sunsetSky = newObject("Sky", SKYBOXES[preset.skybox] or SKYBOXES.Sunset, lightingService)
+		local nightSky = newObject("Sky", SKYBOXES.Galaxy, lightingService)
+		sunsetSky.Parent = nil
+		nightSky.Parent = nil
+		pcall(function()
+			nightSky.StarCount = 5000
+			nightSky.MoonAngularSize = 16
+			nightSky.SunAngularSize = 10
+			nightSky.CelestialBodiesShown = true
+		end)
+
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		local clouds = nil
+		if terrain then
+			clouds = terrain:FindFirstChildOfClass("Clouds")
+			if not clouds then
+				clouds = newObject("Clouds", {}, terrain)
+			end
+		end
+
+		gradeEffect = newObject("ColorCorrectionEffect", {})
+		bloomEffect = newObject("BloomEffect", {})
+		raysEffect = newObject("SunRaysEffect", {})
+		if DepthOfField.Enabled then
+			newObject("DepthOfFieldEffect", {
+				FarIntensity = 0.15,
+				FocusDistance = 40,
+				InFocusRadius = 90,
+				NearIntensity = 0,
+			})
+		end
+
+		weatherParts = {}
+		lightningEffect = nil
+		if Weather.Enabled and preset.particles then
+			local camera = workspace.CurrentCamera
+			if camera then
+				local names = preset.particles
+				if type(names) == "string" then
+					names = { names }
+				end
+				for _, name in ipairs(names) do
+					local def = PARTICLES[name]
+					if def then
+						local part = newObject("Part", {
+							Name = "VoidwareShadersWeather",
+							Anchored = true,
+							CanCollide = false,
+							CanQuery = false,
+							CanTouch = false,
+							CastShadow = false,
+							Transparency = 1,
+							Size = def.area,
+						}, camera)
+						local emitter = Instance.new("ParticleEmitter")
+						pcall(function()
+							emitter.Shape = Enum.ParticleEmitterShape.Box
+							emitter.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume
+						end)
+						pcall(function() emitter.LightInfluence = 1 end)
+						for prop, value in pairs(def) do
+							if prop ~= "offset" and prop ~= "area" then
+								pcall(function() emitter[prop] = value end)
+							end
+						end
+						local baseRate = (def.Rate or 0) * (preset.particleRate or 1) * particleScale
+						pcall(function() emitter.Rate = baseRate end)
+						pcall(function() emitter.Parent = part end)
+						local factor = nil
+						if name == "Embers" then
+							factor = "embers"
+						elseif name == "Dust" then
+							factor = "dust"
+						end
+						weatherParts[#weatherParts + 1] = { Part = part, Offset = def.offset or 0, Emitter = emitter, BaseRate = baseRate, Factor = factor }
+					end
+				end
+			end
+		end
+
+		-- Northern lights: soft camera-facing light curtains on one invisible
+		-- anchor part that follows the camera. They fade in only at night.
+		local auroraAnchor = newObject("Part", {
+			Name = "VoidwareShadersAurora",
+			Anchored = true,
+			CanCollide = false,
+			CanQuery = false,
+			CanTouch = false,
+			CastShadow = false,
+			Transparency = 1,
+			Size = Vector3.new(1, 1, 1),
+		}, workspace)
+		local auroraCurtains = {}
+		local auroraDefs = {
+			{ x = -260, z = 60, baseY = -70, height = 170, width = 90, topWidth = 62, sway = 18, drift = 30, speed = 0.42, phase = 0.0, colors = { RGB(70, 255, 160), RGB(60, 220, 255), RGB(140, 100, 255) } },
+			{ x = -170, z = 20, baseY = -80, height = 150, width = 78, topWidth = 52, sway = 14, drift = 24, speed = 0.55, phase = 1.1, colors = { RGB(90, 255, 140), RGB(80, 240, 230), RGB(160, 120, 255) } },
+			{ x = -80, z = 70, baseY = -60, height = 185, width = 100, topWidth = 68, sway = 22, drift = 36, speed = 0.37, phase = 2.3, colors = { RGB(60, 245, 185), RGB(80, 210, 255), RGB(125, 95, 255) } },
+			{ x = 10, z = 30, baseY = -85, height = 160, width = 84, topWidth = 56, sway = 16, drift = 28, speed = 0.48, phase = 3.4, colors = { RGB(80, 255, 150), RGB(70, 230, 250), RGB(150, 110, 255) } },
+			{ x = 100, z = 80, baseY = -75, height = 175, width = 94, topWidth = 64, sway = 20, drift = 32, speed = 0.4, phase = 4.2, colors = { RGB(70, 250, 170), RGB(65, 215, 255), RGB(135, 100, 255) } },
+			{ x = 190, z = 25, baseY = -70, height = 155, width = 80, topWidth = 54, sway = 15, drift = 26, speed = 0.52, phase = 5.1, colors = { RGB(95, 255, 145), RGB(75, 235, 240), RGB(155, 115, 255) } },
+			{ x = 270, z = 65, baseY = -80, height = 165, width = 88, topWidth = 58, sway = 17, drift = 30, speed = 0.45, phase = 0.7, colors = { RGB(65, 248, 180), RGB(70, 220, 255), RGB(145, 105, 255) } },
+		}
+		for _, def in ipairs(auroraDefs) do
+			local baseAttach = Instance.new("Attachment")
+			baseAttach.Position = Vector3.new(def.x, def.baseY, def.z)
+			baseAttach.Parent = auroraAnchor
+			local topAttach = Instance.new("Attachment")
+			topAttach.Position = Vector3.new(def.x, def.baseY + def.height, def.z)
+			topAttach.Parent = auroraAnchor
+			local beam = Instance.new("Beam")
+			beam.Name = "AuroraCurtain"
+			beam.Attachment0 = baseAttach
+			beam.Attachment1 = topAttach
+			beam.FaceCamera = true
+			beam.LightEmission = 1
+			beam.LightInfluence = 0
+			beam.Segments = 6
+			pcall(function()
+				beam.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, def.colors[1]),
+					ColorSequenceKeypoint.new(0.55, def.colors[2]),
+					ColorSequenceKeypoint.new(1, def.colors[3]),
+				})
+			end)
+			beam.Transparency = NumberSequence.new(1)
+			beam.Width0 = def.width
+			beam.Width1 = def.topWidth
+			beam.Enabled = false
+			beam.Parent = auroraAnchor
+			auroraCurtains[#auroraCurtains + 1] = { Base = baseAttach, Top = topAttach, Beam = beam, Def = def }
+		end
+
+		local function updateAurora(night, camera)
+			if not camera then return end
+			local frame = camera.CFrame
+			local look = frame.LookVector
+			local flat = Vector3.new(look.X, 0, look.Z)
+			if flat.Magnitude < 0.01 then
+				flat = Vector3.new(0, 0, -1)
+			end
+			flat = flat.Unit
+			local anchorPos = frame.Position + flat * 300 + Vector3.new(0, 110, 0)
+			pcall(function()
+				auroraAnchor.CFrame = CFrame.lookAt(anchorPos, anchorPos + flat)
+			end)
+			local now = os.clock()
+			local nightAmount = tonumber(night) or 0
+			local fade = math.max(1 - nightAmount, 0)
+			local visible = nightAmount > 0.02
+			local scale = 0.45 + 0.55 * nightAmount
+			for _, item in ipairs(auroraCurtains) do
+				local def = item.Def
+				local phase = now * def.speed + def.phase
+				local shift = math.sin(phase * 0.35 + def.phase) * def.drift
+				local wx = math.sin(phase) * def.sway
+				local wz = math.cos(phase * 0.6 + def.phase) * def.sway * 0.5
+				local wave = 0.82 + 0.18 * math.sin(phase * 0.5 + 1)
+				pcall(function()
+					item.Base.Position = Vector3.new(def.x + shift - wx * 0.3, def.baseY, def.z)
+					item.Top.Position = Vector3.new(def.x + shift + wx, def.baseY + def.height, def.z + wz)
+					item.Beam.Width0 = def.width * wave * scale
+					item.Beam.Width1 = def.topWidth * (0.82 + 0.18 * math.sin(phase * 0.4 + 2)) * scale
+					item.Beam.Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, math.min(0.15 + fade, 1)),
+						NumberSequenceKeypoint.new(0.35, math.min(0.38 + fade, 1)),
+						NumberSequenceKeypoint.new(0.7, math.min(0.55 + fade, 1)),
+						NumberSequenceKeypoint.new(1, math.min(0.92 + fade, 1)),
+					})
+					item.Beam.Enabled = visible
+				end)
+			end
+		end
+
+		local function applyPhase(state, clock)
+			activePreset = state
+			if PresetTime.Enabled then
+				setTracked(lightingService, "ClockTime", clock)
+				watchProperty(lightingService, "ClockTime")
+			end
+			for prop, value in pairs(state.lighting) do
+				if prop == "ExposureCompensation" then
+					saveOriginal(lightingService, "ExposureCompensation")
+				else
+					setTracked(lightingService, prop, value)
+					watchProperty(lightingService, prop)
+				end
+			end
+			for prop, value in pairs(state.atmosphere) do
+				setTracked(atmosphere, prop, value)
+			end
+			if clouds then
+				for prop, value in pairs(state.clouds) do
+					setTracked(clouds, prop, value)
+				end
+			end
+			pcall(function()
+				local activeSky = daySky
+				if state.night >= 0.5 then
+					activeSky = nightSky
+					nightSky.StarCount = math.max(1, math.floor(5000 * state.night))
+				elseif clock >= 16.4 or clock < 7.6 then
+					activeSky = sunsetSky
+				end
+				for _, skyObject in ipairs({ daySky, sunsetSky, nightSky }) do
+					if skyObject == activeSky then
+						if skyObject.Parent ~= lightingService then skyObject.Parent = lightingService end
+					elseif skyObject.Parent ~= nil then
+						skyObject.Parent = nil
+					end
+				end
+			end)
+			local currentStrength = tonumber(Strength.Value) or 1
+			if gradeEffect then
+				local grade = state.grade
+				pcall(function()
+					gradeEffect.Brightness = (grade.Brightness or 0) * currentStrength
+					gradeEffect.Contrast = (grade.Contrast or 0) * currentStrength
+					gradeEffect.Saturation = (grade.Saturation or 0) * currentStrength
+					gradeEffect.TintColor = WHITE:Lerp(grade.TintColor or WHITE, currentStrength)
+				end)
+			end
+			if bloomEffect then
+				pcall(function()
+					bloomEffect.Intensity = (state.bloom.Intensity or 0) * currentStrength
+					bloomEffect.Size = state.bloom.Size
+					bloomEffect.Threshold = state.bloom.Threshold
+				end)
+			end
+			if raysEffect then
+				pcall(function()
+					raysEffect.Intensity = (state.rays.Intensity or 0) * currentStrength
+					raysEffect.Spread = state.rays.Spread
+				end)
+			end
+			for _, item in ipairs(weatherParts) do
+				if item.Emitter and item.Factor then
+					local factor = tonumber(state[item.Factor]) or 1
+					pcall(function() item.Emitter.Rate = item.BaseRate * factor end)
+				end
+			end
+		end
+
+		local startClock = clockNow()
+		local startState = sampleSunsetCycle(startClock)
+		applyPhase(startState, startClock)
+		setTracked(lightingService, "ExposureCompensation", startState.lighting.ExposureCompensation)
+		updateAurora(startState.night, workspace.CurrentCamera)
+
+		if ThemeMenu.Enabled then
+			applyMenuTheme(preset.accent)
+		else
+			restoreMenuTheme()
+		end
+
+		local loopGeneration = generation
+		task.spawn(function()
+			local appliedExposure = nil
+			while generation == loopGeneration and Shaders.Enabled do
+				pcall(function()
+					local clock = clockNow()
+					local state = sampleSunsetCycle(clock)
+					applyPhase(state, clock)
+					local camera = workspace.CurrentCamera
+					if camera then
+						local frame = camera.CFrame
+						local baseExposure = tonumber(state.lighting.ExposureCompensation) or 0
+						local extra = 0
+						if AutoExposure.Enabled then
+							local okRay, covered = pcall(function()
+								local params = RaycastParams.new()
+								params.FilterType = Enum.RaycastFilterType.Exclude
+								local filter = { camera }
+								local character = lplr and lplr.Character
+								if character then
+									filter[#filter + 1] = character
+								end
+								params.FilterDescendantsInstances = filter
+								return workspace:Raycast(frame.Position, Vector3.new(0, 120, 0), params) ~= nil
+							end)
+							if okRay then
+								if covered then
+									extra = 0.25
+								else
+									extra = -0.35 * math.max(frame.LookVector.Y, 0)
+								end
+								extra = math.floor(extra * 20 + 0.5) / 20
+							end
+						end
+						local targetExposure = baseExposure + extra
+						if targetExposure ~= appliedExposure then
+							appliedExposure = targetExposure
+							pcall(function()
+								lightingService.ExposureCompensation = targetExposure
+							end)
+						end
+						for _, item in ipairs(weatherParts) do
+							pcall(function()
+								if item.Part.Parent ~= camera then
+									item.Part.Parent = camera
+								end
+								item.Part.CFrame = CFrame.new(frame.Position + Vector3.new(0, item.Offset, 0))
+							end)
+						end
+						updateAurora(state.night, camera)
+					end
+				end)
+				task.wait(0.2)
+			end
+		end)
+	end
+
 	-- ------------------------------------------------------------------------
 	-- Apply and restore
 	-- ------------------------------------------------------------------------
@@ -17558,6 +18063,10 @@ run(function()
 		if not Shaders or not Shaders.Enabled then return end
 
 		local preset = PRESETS[Preset.Value] or PRESETS.Sunset
+		if preset.dynamic then
+			applySunsetCycle(preset)
+			return
+		end
 		local strength = tonumber(Strength.Value) or 1
 		local reflectionStrength = tonumber(Reflections.Value) or 1
 		local quality = Quality.Value or "High"
@@ -17836,7 +18345,7 @@ run(function()
 		List = PRESET_ORDER,
 		Default = "Sunset",
 		Function = reapply,
-		Tooltip = "Sunset is the new flagship preset. Golden Hour and Inferno are two more warm looks.",
+		Tooltip = "Sunset is the new flagship preset: a real-time day/night cycle with northern lights at night. Golden Hour and Inferno are two more warm looks.",
 	})
 	Strength = Shaders:CreateSlider({
 		Name = "Strength",
@@ -17884,7 +18393,7 @@ run(function()
 		Name = "Preset Time",
 		Default = true,
 		Function = reapply,
-		Tooltip = "Lets the preset set the time of day.",
+		Tooltip = "Lets the preset set the time of day. Sunset follows your local clock in real time; turn this off to follow the game's clock.",
 	})
 	DepthOfField = Shaders:CreateToggle({
 		Name = "Depth Of Field",
@@ -22943,7 +23452,8 @@ run(function()
 				RangeCirclePart.CanCollide = false
 				RangeCirclePart.Anchored = true
 				RangeCirclePart.Material = Enum.Material.Neon
-				RangeCirclePart.Size = Vector3.new(Range.Value * 0.7, 0.01, Range.Value * 0.7)
+				local rangeVisual = math.clamp(Range.Value, 1, 25)
+				RangeCirclePart.Size = Vector3.new(rangeVisual * 0.7, 0.01, rangeVisual * 0.7)
 				if Killaura.Enabled then
 					RangeCirclePart.Parent = gameCamera
 				end
@@ -23107,7 +23617,7 @@ run(function()
 							swingReady = false
 						end
 						local plrs = entitylib.AllPosition({
-							Range = Range.Value,
+							Range = math.clamp(Range.Value, 1, 25),
 							Wallcheck = Targets.Walls.Enabled or nil,
 							Part = 'RootPart',
 							Players = Targets.Players.Enabled,
@@ -23319,7 +23829,7 @@ run(function()
 	Range = Killaura:CreateSlider({
 		Name = 'Attack range',
 		Min = 1,
-		Max = 10000,
+		Max = 25,
 		Default = 18,
 		Suffix = function(val)
 			return val == 1 and 'stud' or 'studs'
