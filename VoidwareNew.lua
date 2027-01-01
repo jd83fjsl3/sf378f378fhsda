@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.15.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.16.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1114 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1116 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.15.0"
+local BUNDLE_VERSION = "2.16.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.15.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.16.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Real Time-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -16874,7 +16874,10 @@ end)
 --
 -- Build 2.13.0 turned that preset into a real-time 24/7 shader that follows the
 -- local clock: warm day, the original sunset at dusk, and a dark starry night
--- with animated northern lights and a dimmer, cooler look.
+-- with animated northern lights and a dimmer, cooler look. Build 2.16.0 adds
+-- realistic terrain water that follows the same cycle: clear turquoise water
+-- with gentle waves by day, twilight blue water with warm glints at dusk, and
+-- dark moonlit water with slow waves at night.
 --
 -- Presets: Real Time (default), Golden Hour, Photoreal, Midnight, Nebula,
 -- Neon City, Storm, Winter, Sakura, Inferno, Noir, Competitive.
@@ -17085,6 +17088,7 @@ run(function()
 		grade = { Brightness = 0.01, Contrast = 0.16, Saturation = 0.22, TintColor = RGB(255, 220, 200) },
 		bloom = { Intensity = 0.85, Size = 28, Threshold = 1.05 },
 		rays = { Intensity = 0.13, Spread = 0.85 },
+		water = { Color = RGB(58, 66, 112), Glint = RGB(255, 186, 132), Transparency = 0.28, Reflectance = 1, WaveSize = 0.12, WaveSpeed = 11 },
 		particles = { "Embers", "Dust" },
 		particleRate = 0.75,
 	}
@@ -17312,6 +17316,7 @@ run(function()
 		grade = { Brightness = 0.01, Contrast = 0.1, Saturation = 0.14, TintColor = RGB(255, 242, 228) },
 		bloom = { Intensity = 0.5, Size = 26, Threshold = 1.25 },
 		rays = { Intensity = 0.07, Spread = 0.65 },
+		water = { Color = RGB(16, 122, 148), Glint = RGB(180, 238, 248), Transparency = 0.35, Reflectance = 1, WaveSize = 0.14, WaveSpeed = 14 },
 	}
 	-- Dusk reuses the Real Time preset look so the original sunset values have one owner.
 	local SUNSET_DUSK = {
@@ -17324,6 +17329,7 @@ run(function()
 		grade = PRESETS["Real Time"].grade,
 		bloom = PRESETS["Real Time"].bloom,
 		rays = PRESETS["Real Time"].rays,
+		water = PRESETS["Real Time"].water,
 	}
 	local SUNSET_NIGHT = {
 		night = 1,
@@ -17343,6 +17349,7 @@ run(function()
 		grade = { Brightness = 0.02, Contrast = 0.16, Saturation = 0.02, TintColor = RGB(196, 214, 255) },
 		bloom = { Intensity = 0.75, Size = 26, Threshold = 0.9 },
 		rays = { Intensity = 0.02, Spread = 0.4 },
+		water = { Color = RGB(7, 22, 54), Glint = RGB(130, 168, 255), Transparency = 0.24, Reflectance = 1, WaveSize = 0.09, WaveSpeed = 7.5 },
 	}
 	-- Keyframe hours: 0-4.6 night, 6.4 dusk, 9-15.6 day, 17.9 the original Sunset
 	-- look, 19.9-24 night. Night factor 1 means full northern lights.
@@ -17374,7 +17381,7 @@ run(function()
 	local function blendValues(a, b, alpha)
 		local out = {}
 		for key, value in pairs(a) do
-			if type(value) == "table" then
+			if typeof(value) == "table" then
 				out[key] = blendValues(value, b[key] or value, alpha)
 			else
 				out[key] = lerpValue(value, b[key] ~= nil and b[key] or value, alpha)
@@ -17940,6 +17947,24 @@ run(function()
 				for prop, value in pairs(state.clouds) do
 					setTracked(clouds, prop, value)
 				end
+			end
+			if terrain and state.water then
+				local water = state.water
+				local now = os.clock()
+				local swell = 0.88 + 0.12 * math.sin(now * 1.25)
+				local drift = 0.92 + 0.08 * math.sin(now * 0.65 + 1.1)
+				local glint = 0.5 + 0.5 * math.sin(now * 1.9 + 0.4)
+				local color = water.Color:Lerp(water.Glint, 0.08 + 0.10 * glint)
+				setTracked(terrain, "WaterColor", color)
+				setTracked(terrain, "WaterTransparency", clampNumber(water.Transparency + (glint - 0.5) * 0.03, 0.05, 0.8))
+				setTracked(terrain, "WaterReflectance", water.Reflectance)
+				setTracked(terrain, "WaterWaveSize", clampNumber(water.WaveSize * swell, 0, 1))
+				setTracked(terrain, "WaterWaveSpeed", clampNumber(water.WaveSpeed * drift, 0, 100))
+				watchProperty(terrain, "WaterColor")
+				watchProperty(terrain, "WaterTransparency")
+				watchProperty(terrain, "WaterReflectance")
+				watchProperty(terrain, "WaterWaveSize")
+				watchProperty(terrain, "WaterWaveSpeed")
 			end
 			pcall(function()
 				local activeSky = daySky
