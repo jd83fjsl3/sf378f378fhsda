@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.8.1
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.8.2
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1075 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1076 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.8.1"
+local BUNDLE_VERSION = "2.8.2"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -6375,7 +6375,7 @@ function mainapi:Load(skipgui, profile)
 
 		if not skipgui then
 			self.Keybind = guidata.Keybind
-			for i, v in guidata.Categories do
+			for i, v in (guidata.Categories or {}) do
 				local object = self.Categories[i]
 				if not object then continue end
 				if object.Options and v.Options then
@@ -6398,8 +6398,8 @@ function mainapi:Load(skipgui, profile)
 					object.ListEnabled = v.ListEnabled or {}
 					object:ChangeValue()
 				end
-				if v.Position then
-					object.Object.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+				if type(v.Position) == "table" and tonumber(v.Position.X) and tonumber(v.Position.Y) then
+					object.Object.Position = UDim2.fromOffset(tonumber(v.Position.X), tonumber(v.Position.Y))
 				end
 			end
 		end
@@ -6423,7 +6423,7 @@ function mainapi:Load(skipgui, profile)
 			savecheck = false
 		end
 
-		for i, v in savedata.Categories do
+		for i, v in (savedata.Categories or {}) do
 			local object = self.Categories[i]
 			if not object then continue end
 			if object.Options and v.Options then
@@ -6447,12 +6447,12 @@ function mainapi:Load(skipgui, profile)
 				object.ListEnabled = v.ListEnabled or {}
 				object:ChangeValue()
 			end
-			if v.Position then
-				object.Object.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+			if type(v.Position) == "table" and tonumber(v.Position.X) and tonumber(v.Position.Y) then
+				object.Object.Position = UDim2.fromOffset(tonumber(v.Position.X), tonumber(v.Position.Y))
 			end
 		end
 
-		for i, v in savedata.Modules do
+		for i, v in (savedata.Modules or {}) do
 			local object = self.Modules[i]
 			if not object then continue end
 			if i == 'AutoKit' then continue end
@@ -6483,7 +6483,7 @@ function mainapi:Load(skipgui, profile)
 			end
 		end
 
-		for i, v in savedata.Legit do
+		for i, v in (savedata.Legit or {}) do
 			local object = self.Legit.Modules[i]
 			if not object then continue end
 			if object.Options and v.Options then
@@ -6494,8 +6494,8 @@ function mainapi:Load(skipgui, profile)
 			if object.Enabled ~= v.Enabled then
 				object:Toggle()
 			end
-			if v.Position and object.Children then
-				object.Children.Position = UDim2.fromOffset(v.Position.X, v.Position.Y)
+			if type(v.Position) == "table" and tonumber(v.Position.X) and tonumber(v.Position.Y) and object.Children then
+				object.Children.Position = UDim2.fromOffset(tonumber(v.Position.X), tonumber(v.Position.Y))
 			end
 		end
 
@@ -16740,7 +16740,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.8.1 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.8.2 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -19575,7 +19575,7 @@ local function getStrength(plr)
 		return 0
 	end
 	local strength = 0
-	for _, v in (store.inventories[plr.Player] or {items = {}}).items do
+	for _, v in ((store.inventories[plr.Player] or {}).items or {}) do
 		local itemmeta = bedwars.ItemMeta[v.itemType]
 		if itemmeta and itemmeta.sword and itemmeta.sword.damage > strength then
 			strength = itemmeta.sword.damage
@@ -20015,7 +20015,7 @@ local sortmethods = {
 		return at < bt
 	end,
 	Threat = function(a, b)
-		return getStrength(a.Entity) > getStrength(b.Entity)
+		return (tonumber(getStrength(a.Entity)) or 0) > (tonumber(getStrength(b.Entity)) or 0)
 	end,
 	Kit = function(a, b)
 		return (a.Entity.Player and kitorder[a.Entity.Player:GetAttribute('PlayingAsKit')] or 0) > (b.Entity.Player and kitorder[b.Entity.Player:GetAttribute('PlayingAsKit')] or 0)
@@ -21215,11 +21215,33 @@ run(function()
         pcall(function()
             for _, event in {'MatchEndEvent', 'EntityDeathEvent', 'BedwarsBedBreak', 'BalloonPopped', 'AngelProgress', 'GrapplingHookFunctions'} do
                 if not vape.Connections then return end
-                bedwars.Client:WaitFor(event):andThen(function(connection)
-                    vape:Clean(connection:Connect(function(...)
-                        vapeEvents[event]:Fire(...)
-                    end))
+                local okWait, promise = pcall(function()
+                    return bedwars.Client:WaitFor(event)
                 end)
+                if okWait and promise and promise.andThen then
+                    local okThen, chained = pcall(function()
+                        return promise:andThen(function(connection)
+                            if not vape.Connections then return end
+                            vape:Clean(connection:Connect(function(...)
+                                vapeEvents[event]:Fire(...)
+                            end))
+                        end)
+                    end)
+                    if okThen and chained then
+                        local okAttach, attached = pcall(function()
+                            if chained.catch then
+                                chained:catch(function() end)
+                                return true
+                            end
+                            return false
+                        end)
+                        if not okAttach or not attached then
+                            pcall(function()
+                                if promise.catch then promise:catch(function() end) end
+                            end)
+                        end
+                    end
+                end
             end
 			vape:Clean(bedwars.ZapNetworking.EntityDamageEventZap.On(function(...)
 				vapeEvents.EntityDamageEvent:Fire({
