@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.13.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.14.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -22,7 +22,7 @@
 	   games/universal.lua is patched: it drops the Luraph thingy2.lua helper task, creates
 	   and guards whitelist.data.BlacklistedUsers (the plain file threw a console error with
 	   the player's UserId every 10 seconds), and appends the plain-Lua Shaders module in
-	   Render: sunset-first presets (Sunset default), Strength, Reflections, Quality,
+	   Render: real-time day/night presets (Real Time default), Strength, Reflections, Quality,
 	   Realtime Lighting, Auto Exposure, Weather, Theme Menu, Preset Time, Depth Of Field,
 	   with full restore when off. guis/new.lua is patched so a toggled module square changes to
 	   the accent/rainbow color immediately (moduleapi:RefreshStateVisual) and the hovered local
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.13.0"
+local BUNDLE_VERSION = "2.14.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,19 +16863,20 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.13.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.14.0 - Shaders (appended to the embedded games/universal.lua)
 --
--- Sunset-first lighting presets in the Render category. The official VWRewrite
+-- Real Time-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
 -- bloom, sun rays, weather particles and a matching menu colour. This plain-Lua
--- remake adds a dedicated Sunset preset (the official preset list has no Sunset
--- entry) and restores every original lighting property when it turns off.
+-- remake adds a dedicated Real Time preset (renamed from Sunset in 2.14.0; the
+-- official preset list has no such entry) and restores every original lighting
+-- property when it turns off.
 --
--- Build 2.13.0 turns the Sunset preset into a real-time 24/7 shader that follows
--- the local clock: warm day, the original sunset at dusk, and a dark starry
--- night with animated northern lights and a dimmer, cooler look.
+-- Build 2.13.0 turned that preset into a real-time 24/7 shader that follows the
+-- local clock: warm day, the original sunset at dusk, and a dark starry night
+-- with animated northern lights and a dimmer, cooler look.
 --
--- Presets: Sunset (default), Golden Hour, Photoreal, Midnight, Nebula,
+-- Presets: Real Time (default), Golden Hour, Photoreal, Midnight, Nebula,
 -- Neon City, Storm, Winter, Sakura, Inferno, Noir, Competitive.
 -- ============================================================================
 run(function()
@@ -16890,7 +16891,7 @@ run(function()
 	end)
 
 	local PRESET_ORDER = {
-		"Sunset",
+		"Real Time",
 		"Golden Hour",
 		"Photoreal",
 		"Midnight",
@@ -17058,13 +17059,14 @@ run(function()
 
 	local PRESETS = {}
 
-	-- New flagship preset. A full 24/7 shader: by day the FlamingSunset skybox with
-	-- warm light and pink clouds, at dusk the original warm sunset look (hazy
+	-- Default flagship preset, named "Real Time" (renamed from "Sunset" in 2.14.0).
+	-- A full 24/7 shader: by day a clear sky with warm light and pink clouds, at
+	-- dusk the original warm sunset look with the FlamingSunset skybox (hazy
 	-- atmosphere, golden bloom and sun rays, glowing embers and sunlit dust), and
 	-- at night a dark Galaxy sky with stars, a moon and moving northern lights.
 	-- The values below are the 17.9 dusk look; the real-time cycle is defined
 	-- after the presets in SUNSET_CYCLE and sampled by applySunsetCycle.
-	PRESETS.Sunset = {
+	PRESETS["Real Time"] = {
 		accent = RGB(255, 138, 72),
 		time = 17.9,
 		dynamic = true,
@@ -17287,7 +17289,7 @@ run(function()
 	}
 
 	-- ------------------------------------------------------------------------
-	-- 24/7 Sunset cycle: the Sunset preset follows the real local clock.
+	-- 24/7 Real Time cycle: the Real Time preset follows the real local clock.
 	-- Day (9:00-15:36), the original sunset look at dusk (17:54) and a dark
 	-- night (19:54-4:36) with a starry sky and animated northern lights. The
 	-- properties blend smoothly between keyframes and update in real time.
@@ -17311,17 +17313,17 @@ run(function()
 		bloom = { Intensity = 0.5, Size = 26, Threshold = 1.25 },
 		rays = { Intensity = 0.07, Spread = 0.65 },
 	}
-	-- Dusk reuses the PRESETS.Sunset look so the original sunset values have one owner.
+	-- Dusk reuses the Real Time preset look so the original sunset values have one owner.
 	local SUNSET_DUSK = {
 		night = 0,
 		embers = 1,
 		dust = 1,
-		lighting = PRESETS.Sunset.lighting,
-		atmosphere = PRESETS.Sunset.atmosphere,
-		clouds = PRESETS.Sunset.clouds,
-		grade = PRESETS.Sunset.grade,
-		bloom = PRESETS.Sunset.bloom,
-		rays = PRESETS.Sunset.rays,
+		lighting = PRESETS["Real Time"].lighting,
+		atmosphere = PRESETS["Real Time"].atmosphere,
+		clouds = PRESETS["Real Time"].clouds,
+		grade = PRESETS["Real Time"].grade,
+		bloom = PRESETS["Real Time"].bloom,
+		rays = PRESETS["Real Time"].rays,
 	}
 	local SUNSET_NIGHT = {
 		night = 1,
@@ -17693,8 +17695,8 @@ run(function()
 		end)
 	end
 
-	-- Applies the 24/7 Sunset preset for the current time and starts its
-	-- real-time loop. Day is bright and warm, dusk is the original Sunset look,
+	-- Applies the 24/7 Real Time preset for the current time and starts its
+	-- real-time loop. Day is bright and warm, dusk is the original sunset look,
 	-- and night has a dark starry sky with a moon and moving northern lights.
 	-- Everything follows the local clock; with Preset Time off it follows the
 	-- game's own ClockTime instead.
@@ -18062,7 +18064,7 @@ run(function()
 		clearAll()
 		if not Shaders or not Shaders.Enabled then return end
 
-		local preset = PRESETS[Preset.Value] or PRESETS.Sunset
+		local preset = PRESETS[Preset.Value] or PRESETS["Real Time"]
 		if preset.dynamic then
 			applySunsetCycle(preset)
 			return
@@ -18343,9 +18345,9 @@ run(function()
 	Preset = Shaders:CreateDropdown({
 		Name = "Preset",
 		List = PRESET_ORDER,
-		Default = "Sunset",
+		Default = "Real Time",
 		Function = reapply,
-		Tooltip = "Sunset is the new flagship preset: a real-time day/night cycle with northern lights at night. Golden Hour and Inferno are two more warm looks.",
+		Tooltip = "Real Time is the default preset: a real-time day/night cycle with northern lights at night. Golden Hour and Inferno are two more warm looks.",
 	})
 	Strength = Shaders:CreateSlider({
 		Name = "Strength",
@@ -18393,7 +18395,7 @@ run(function()
 		Name = "Preset Time",
 		Default = true,
 		Function = reapply,
-		Tooltip = "Lets the preset set the time of day. Sunset follows your local clock in real time; turn this off to follow the game's clock.",
+		Tooltip = "Lets the preset set the time of day. Real Time follows your local clock in real time; turn this off to follow the game's clock.",
 	})
 	DepthOfField = Shaders:CreateToggle({
 		Name = "Depth Of Field",
