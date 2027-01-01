@@ -1,0 +1,25 @@
+name: deploy-voidwarenew
+on:
+  push:
+    paths:
+      - .github/workflows/deploy-voidwarenew.yml
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download bundle
+        run: curl -fsSL --retry 5 -o VoidwareNew.lua https://envs.sh/arjXOdqX.lua
+      - name: Check hash and size
+        run: |
+          echo "23975d9eaacc4497afa5ffa0cc06ee1c98343cca143bf9a4fa7e3858995f9266  VoidwareNew.lua" | sha256sum -c -
+          test "$(wc -c < VoidwareNew.lua)" -eq 1144661
+      - name: Commit bundle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VoidwareNew.lua
+          git diff --cached --quiet || git commit -m "Update VoidwareNew.lua to build 2.11.0"
+          git push
