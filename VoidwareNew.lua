@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.14.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.15.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1113 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1114 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.14.0"
+local BUNDLE_VERSION = "2.15.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.14.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.15.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Real Time-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -20679,6 +20679,33 @@ local sortmethods = {
 
 run(function()
 	local oldstart = entitylib.start
+	local function isFriendlyPlacedEntity(char)
+		local localTeam = lplr:GetAttribute('Team')
+		local placedBy = char:GetAttribute('PlacedByUserId')
+		if placedBy == nil then
+			placedBy = char:GetAttribute('PlayerUserId')
+		end
+		if type(placedBy) ~= 'number' or placedBy <= 0 then return false end
+		if placedBy == lplr.UserId then return true end
+		local owner = playersService:GetPlayerByUserId(placedBy)
+		if owner == nil or localTeam == nil then return false end
+		local ownerTeam = owner:GetAttribute('Team')
+		return ownerTeam ~= nil and ownerTeam == localTeam
+	end
+
+	local function entityTeamCheck(self)
+		local char = self.Character
+		local localTeam = lplr:GetAttribute('Team')
+		local charTeam = char:GetAttribute('Team')
+		if localTeam ~= nil and charTeam ~= nil and localTeam == charTeam then
+			return false
+		end
+		if isFriendlyPlacedEntity(char) then
+			return false
+		end
+		return localTeam ~= charTeam
+	end
+
 	local function customEntity(ent)
 		if ent:HasTag('inventory-entity') and not ent:HasTag('Monster') then
 			return
@@ -20687,9 +20714,7 @@ run(function()
 		entitylib.addEntity(ent, nil, ent:HasTag('Drone') and function(self)
 			local droneplr = playersService:GetPlayerByUserId(self.Character:GetAttribute('PlayerUserId'))
 			return not droneplr or lplr:GetAttribute('Team') ~= droneplr:GetAttribute('Team')
-		end or function(self)
-			return lplr:GetAttribute('Team') ~= self.Character:GetAttribute('Team')
-		end)
+		end or entityTeamCheck)
 	end
 
 	entitylib.start = function()
