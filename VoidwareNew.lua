@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.10.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.11.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1089 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1093 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.10.0"
+local BUNDLE_VERSION = "2.11.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.10.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.11.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -20070,11 +20070,22 @@ local function switchItem(tool, delayTime)
 	if tool ~= nil and type(tool) == "string" then
 		tool = getItem(tool) and getItem(tool).tool
 	end
-	local _tool = lplr.Character and lplr.Character:FindFirstChild('HandInvItem') and lplr.Character:FindFirstChild('HandInvItem').Value or nil
-	if _tool ~= nil and _tool ~= tool then
-		coreswitch(tool, true)
-		corehotbarswitch()
+	if tool == nil or tool.Parent == nil then
+		return false
 	end
+	local character = lplr.Character
+	local handInv = character and character:FindFirstChild('HandInvItem')
+	if handInv == nil or handInv.Value == tool then
+		return false
+	end
+	handInv.Value = tool
+	task.spawn(function()
+		pcall(function()
+			bedwars.Client:Get(remotes.EquipItem):CallServerAsync({hand = tool})
+		end)
+	end)
+	pcall(function() corehotbarswitch() end)
+	return true
 end
 
 local function waitForChildOfType(obj, name, timeout, prop)
@@ -20499,6 +20510,8 @@ local namespaceCache = {}
 local remoteThrottleTable = {}
 local REMOTE_THROTTLE_TIME = {
     SwordHit = 0,
+    SetInvItem = -1,
+    DestroyPetrifiedPlayer = -1,
     ChestGetItem = 1.0,
     SetObservedChest = 0.2,
     _default = 0.1
@@ -20507,6 +20520,9 @@ local REMOTE_THROTTLE_TIME = {
 local function shouldThrottle(remoteName)
     local now = tick()
     local throttleTime = REMOTE_THROTTLE_TIME[remoteName] or REMOTE_THROTTLE_TIME._default
+    if throttleTime < 0 then
+        return false
+    end
     if not remoteThrottleTable[remoteName] or now - remoteThrottleTable[remoteName] > throttleTime then
         remoteThrottleTable[remoteName] = now
         return false
@@ -22854,6 +22870,7 @@ run(function()
 	local hitTokens, hitTokenAt, lastLandedAt, nextSwingAt, lastAttackAt = 0, 0, 0, 0, 0
 	local hitTokenCap = 5
 	local targetHitAt = {}
+	local equipReadyAt, equipTool = 0, nil
 	local function getHitTokenCap(maxTargets)
 		return math.max(1, math.min(tonumber(maxTargets) or 5, 5))
 	end
@@ -22985,6 +23002,8 @@ run(function()
 				lastAttackAt = 0
 				nextSwingAt = 0
 				table.clear(targetHitAt)
+				equipReadyAt = 0
+				equipTool = nil
 				pcall(function()
 					Killaura:Clean(vapeEvents.EntityDamageEvent.Event:Connect(function(damage)
 						if damage and damage.fromEntity == entitylib.character then
@@ -23072,7 +23091,6 @@ run(function()
 					Attacking = false
 					store.KillauraTarget = nil
 					pcall(function() vapeTargetInfo.Targets.Killaura = nil end)
-					local chosen, chosenAt = nil, nil
 					if sword then
 						if sigridcheck and entitylib.isAlive and lplr.Character:FindFirstChild("elk") then return end
 						local isClaw = string.find(string.lower(tostring(sword and sword.itemType or "")), "summoner_claw")
@@ -23084,23 +23102,8 @@ run(function()
 						swordCooldown = math.clamp(swordCooldown, 0.1, 1)
 						hitTokenCap = getHitTokenCap(MaxTargets.Value)
 						hitTokens, hitTokenAt = refillHitTokens(hitTokens, hitTokenAt, now, HitReg.Value, hitTokenCap)
-						local swingReady = now >= nextSwingAt
+						local swingReady = now >= nextSwingAt and canSwingHit(hitTokens, HitReg.Value)
 						if swingReady and HitSync.Enabled and lastAttackAt > 0 and lastLandedAt <= lastAttackAt and now < lastAttackAt + swordCooldown + getHitPingSeconds() then
-							swingReady = false
-						end
-						local handInv = lplr.Character and lplr.Character:FindFirstChild("HandInvItem")
-						if sword.tool and handInv ~= nil and handInv.Value ~= sword.tool then
-							if now >= nextSwingAt then
-								pcall(function()
-									if handInv.Value == nil then
-										coreswitch(sword.tool, true)
-										corehotbarswitch()
-									else
-										switchItem(sword.tool, 0)
-									end
-								end)
-							end
-							nextSwingAt = math.max(nextSwingAt, now + 0.15)
 							swingReady = false
 						end
 						local plrs = entitylib.AllPosition({
@@ -23118,17 +23121,8 @@ run(function()
 							end
 							local selfpos = entitylib.character.RootPart.Position
 							local localfacing = entitylib.character.RootPart.CFrame.LookVector * Vector3.new(1, 0, 1)
-
+							local chosen, chosenAt = nil, nil
 							for _, v in plrs do
-								pcall(function()
-									if type(v) == "table" and v.Character ~= nil and v.Character:HasTag("Crystal") then
-										local a, b = getItemNear("pickaxe")
-										if a ~= nil and a.tool ~= nil then
-											sword = a
-											switchItem(sword.tool, 0)
-										end
-									end
-								end)
 								if not v.RootPart then continue end
 								local delta = (v.RootPart.Position - selfpos)
 								local flat = delta * Vector3.new(1, 0, 1)
@@ -23162,57 +23156,83 @@ run(function()
 								end
 							end
 
-							if chosen ~= nil and swingReady and canSwingHit(hitTokens, HitReg.Value) then
+							if chosen ~= nil and swingReady and sword.tool ~= nil then
 								local v = chosen
 								local actualRoot = v.Character and v.Character.PrimaryPart
 								if actualRoot ~= nil and actualRoot.Parent ~= nil then
-									local targetDelta = actualRoot.Position - selfpos
-									local dir = CFrame.lookAt(selfpos, actualRoot.Position).LookVector
-									local reach = tonumber(meta and meta.sword and meta.sword.attackRange) or 14.4
-									reach = math.max(reach - 0.01, 0.1)
-									local pos = selfpos + dir * math.max(targetDelta.Magnitude - reach, 0)
-									if HitReg.Value > 0 then
-										hitTokens = hitTokens - 1
-									end
-									nextSwingAt = now + swordCooldown
-									lastAttackAt = now
-									targetHitAt[v.Character] = now + swordCooldown
-									Attacking = true
-									store.KillauraTarget = v
-									if not isClaw then
-										if not Swing.Enabled and AnimDelay <= tick() and not LegitAura.Enabled then
-											AnimDelay = tick() + ((meta and meta.sword and meta.sword.respectAttackSpeedForEffects and meta.sword.attackSpeed) or 0.25)
-											pcall(function() bedwars.SwordController:playSwordEffect(meta, false) end)
-											if meta.displayName and meta.displayName:find(' Scythe') then
-												pcall(function() bedwars.ScytheController:playLocalAnimation() end)
-											end
-											if vape.ThreadFix then
-												setthreadidentity(8)
-											end
+									local weaponTool = sword.tool
+									local okCrystal, isCrystal = pcall(function() return v.Character:HasTag("Crystal") end)
+									if okCrystal and isCrystal then
+										local pickaxe = getItemNear("pickaxe")
+										if pickaxe ~= nil and pickaxe.tool ~= nil and pickaxe.tool.Parent ~= nil then
+											weaponTool = pickaxe.tool
 										end
 									end
-									bedwars.SwordController.lastAttack = now
-									bedwars.SwordController.lastSwingServerTime = now
-									lastSwingServerTimeDelta = now - lastSwingServerTime
-									lastSwingServerTime = now
-									store.attackReach = (targetDelta.Magnitude * 100) // 1 / 100
-									store.attackReachUpdate = tick() + 1
-									if isClaw then
-										KaidaController:request(v.Character)
-									else
-										AttackRemote:FireServer({
-											weapon = sword.tool,
-											entityInstance = v.Character,
-											chargedAttack = {chargeRatio = 0},
-											validate = {
-												raycast = {
-													cameraPosition = {value = pos},
-													cursorDirection = {value = dir}
-												},
-												targetPosition = {value = actualRoot.Position},
-												selfPosition = {value = pos}
-											}
-										})
+									local character = lplr.Character
+									local handInv = character and character:FindFirstChild("HandInvItem")
+									if handInv == nil or handInv.Value ~= weaponTool then
+										if weaponTool.Parent ~= nil then
+											local settle = math.clamp(getHitPingSeconds() * 0.5 + 0.03, 0.04, 0.25)
+											if equipTool ~= weaponTool or now >= equipReadyAt then
+												pcall(function()
+													switchItem(weaponTool, 0)
+												end)
+												equipTool = weaponTool
+												equipReadyAt = now + settle
+											end
+											store.killauraMeleeUntil = math.max(tonumber(store.killauraMeleeUntil) or 0, equipReadyAt + getHitPingSeconds() + 0.15)
+										end
+									elseif now >= equipReadyAt then
+										local targetDelta = actualRoot.Position - selfpos
+										local dir = CFrame.lookAt(selfpos, actualRoot.Position).LookVector
+										local reach = tonumber(meta and meta.sword and meta.sword.attackRange) or 14.4
+										reach = math.max(reach - 0.01, 0.1)
+										local pos = selfpos + dir * math.max(targetDelta.Magnitude - reach, 0)
+										if HitReg.Value > 0 then
+											hitTokens = hitTokens - 1
+										end
+										nextSwingAt = now + swordCooldown
+										lastAttackAt = now
+										targetHitAt[v.Character] = now + swordCooldown
+										equipTool = nil
+										store.killauraMeleeUntil = math.max(tonumber(store.killauraMeleeUntil) or 0, now + getHitPingSeconds() + 0.2)
+										Attacking = true
+										store.KillauraTarget = v
+										if not isClaw then
+											if not Swing.Enabled and AnimDelay <= tick() and not LegitAura.Enabled then
+												AnimDelay = tick() + ((meta and meta.sword and meta.sword.respectAttackSpeedForEffects and meta.sword.attackSpeed) or 0.25)
+												pcall(function() bedwars.SwordController:playSwordEffect(meta, false) end)
+												if meta.displayName and meta.displayName:find(' Scythe') then
+													pcall(function() bedwars.ScytheController:playLocalAnimation() end)
+												end
+												if vape.ThreadFix then
+													setthreadidentity(8)
+												end
+											end
+										end
+										bedwars.SwordController.lastAttack = now
+										bedwars.SwordController.lastSwingServerTime = now
+										lastSwingServerTimeDelta = now - lastSwingServerTime
+										lastSwingServerTime = now
+										store.attackReach = (targetDelta.Magnitude * 100) // 1 / 100
+										store.attackReachUpdate = tick() + 1
+										if isClaw then
+											KaidaController:request(v.Character)
+										else
+											AttackRemote:FireServer({
+												weapon = weaponTool,
+												entityInstance = v.Character,
+												chargedAttack = {chargeRatio = 0},
+												validate = {
+													raycast = {
+														cameraPosition = {value = pos},
+														cursorDirection = {value = dir}
+													},
+													targetPosition = {value = actualRoot.Position},
+													selfPosition = {value = pos}
+												}
+											})
+										end
 									end
 								end
 							end
@@ -23247,6 +23267,8 @@ run(function()
 				store.KillauraTarget = nil
 				table.clear(targetHitAt)
 				nextSwingAt = 0
+				equipReadyAt = 0
+				equipTool = nil
 				for _, v in Boxes do
 					v.Adornee = nil
 				end
@@ -25887,7 +25909,7 @@ run(function()
 				local localPosition = entitylib.character.RootPart.Position
 				for _, v in objs do
 					if InfiniteFly.Enabled or not AutoKit.Enabled then break end
-					local part = not v:IsA('Model') and v or v.PrimaryPart
+					local part = not v:IsA('Model') and v or (v.PrimaryPart or v:FindFirstChildWhichIsA('BasePart', true))
 					if part and (part.Position - localPosition).Magnitude <= (not Legit.Enabled and specific and math.huge or range) then
 						func(v)
 					end
@@ -26144,12 +26166,39 @@ return false end
 				})
 			end, 20, false)
 		end,
+
 		miner = function()
-			kitCollection('petrified-player', function(v)
-				bedwars.Client:Get(remotes.MinerDig):SendToServer({
-					petrifyId = v:GetAttribute('PetrifyId')
-				})
-			end, 6, true)
+			local petrified = collection('petrified-player', AutoKit)
+			local digRemote = bedwars.Client:Get(remotes.MinerDig)
+			repeat
+				if AutoKit.Enabled and not InfiniteFly.Enabled and entitylib.isAlive and entitylib.character and entitylib.character.RootPart then
+					local localPosition = entitylib.character.RootPart.Position
+					local maxRange = Legit.Enabled and 6 or 12
+					local best, bestDistance = nil, maxRange
+					for _, v in petrified do
+						if v ~= nil and v.Parent ~= nil then
+							local petrifyId = v:GetAttribute('PetrifyId')
+							if petrifyId ~= nil then
+								local part = not v:IsA('Model') and v or (v.PrimaryPart or v:FindFirstChildWhichIsA('BasePart', true))
+								if part ~= nil and part.Position ~= nil then
+									local distance = (part.Position - localPosition).Magnitude
+									if distance <= bestDistance then
+										best, bestDistance = v, distance
+									end
+								end
+							end
+						end
+					end
+					if best ~= nil then
+						pcall(function()
+							digRemote:SendToServer({
+								petrifyId = best:GetAttribute('PetrifyId')
+							})
+						end)
+					end
+				end
+				task.wait(0.15)
+			until not AutoKit.Enabled
 		end,
 		pinata = function()
 			kitCollection(lplr.Name..':pinata', function(v)
@@ -26303,6 +26352,72 @@ return false end
 	local conn
 	local vdebug = internalDebug.new("AutoKit")
 	local initialLoad = true
+
+	local connSingle
+	local autoKitSwitching = false
+	local autoKitRun = 0
+	local function parseKitNames(value)
+		local names = {}
+		if type(value) == "string" then
+			for name in string.gmatch(value, "[^,%s]+") do
+				if name ~= "" and name ~= "none" then
+					table.insert(names, name)
+				end
+			end
+		end
+		return names
+	end
+	local function getActiveKit()
+		local sawKitValue = false
+		local candidates = {}
+		for _, attribute in ipairs({"PlayingAsKits", "PlayingAsKit"}) do
+			local ok, value = pcall(function() return lplr:GetAttribute(attribute) end)
+			if ok and type(value) == "string" and value ~= "" then
+				sawKitValue = true
+				for _, name in ipairs(parseKitNames(value)) do
+					table.insert(candidates, name)
+				end
+			end
+		end
+		for _, name in ipairs(candidates) do
+			if AutoKitFunctions[name] ~= nil then
+				return name
+			end
+		end
+		if not sawKitValue then
+			local stored = store.equippedKit
+			if stored ~= nil and stored ~= "" and stored ~= "none" then
+				return stored
+			end
+		end
+		return nil
+	end
+	local function restartAutoKit()
+		if autoKitSwitching or not AutoKit.Enabled then return end
+		autoKitSwitching = true
+		autoKitRun = autoKitRun + 1
+		pcall(function() AutoKit:Toggle() end)
+		task.wait(0.35)
+		if not AutoKit.Enabled then
+			pcall(function() AutoKit:Toggle() end)
+		end
+		autoKitSwitching = false
+	end
+	local function applyKitChange()
+		if autoKitSwitching then return end
+		vdebug("Equipped Kit Signal Change detected!")
+		local new = getActiveKit()
+		local current = store.equippedKit
+		if new == nil then
+			if current == nil or current == "" then return end
+		elseif new == current then
+			return
+		end
+		store.equippedKit = new or ""
+		vdebug("Equipped Kit: " .. tostring(new))
+		shared.EmberAutoKit = nil
+		restartAutoKit()
+	end
 local function readAutoKitState()
     local state = { Enabled = false, Legit = false, Kits = {} }
     local ok, data = pcall(function()
@@ -26346,30 +26461,29 @@ end
 	AutoKit = vape.Categories.Utility:CreateModule({
 		Name = 'AutoKit',
 		Function = function(callback)
-			if not initialLoad then
+			if not initialLoad and not autoKitSwitching then
 				pcall(saveAutoKitState, callback and true or false, Legit and Legit.Enabled, Toggles)
 			end
 			if callback then
-				conn = lplr:GetAttributeChangedSignal("PlayingAsKits"):Connect(function()
-					local new = lplr:GetAttribute("PlayingAsKits")
-					vdebug("Equipped Kit Signal Change detected!")
-					if new ~= store.equippedKit then
-						vdebug("Equipped Kit: "..tostring(new))
-						store.equippedKit = new
-						task.wait(0.1)
-						shared.EmberAutoKit = nil
-						if AutoKit.Enabled and AutoKitFunctions[new] and Toggles[new] and Toggles[new].Enabled then
-							pcall(AutoKitFunctions[new])
-						end
+				conn = lplr:GetAttributeChangedSignal("PlayingAsKits"):Connect(applyKitChange)
+				connSingle = lplr:GetAttributeChangedSignal("PlayingAsKit"):Connect(applyKitChange)
+				autoKitRun = autoKitRun + 1
+				local runId = autoKitRun
+				local kit = nil
+				repeat
+					task.wait(0.1)
+					kit = getActiveKit()
+					if kit ~= nil then
+						store.equippedKit = kit
 					end
-				end)
-				repeat task.wait() until store.equippedKit ~= '' or (not AutoKit.Enabled)
-				if AutoKit.Enabled and AutoKitFunctions[store.equippedKit] and Toggles[store.equippedKit] and Toggles[store.equippedKit].Enabled then
+				until kit ~= nil or (not AutoKit.Enabled) or runId ~= autoKitRun
+				if AutoKit.Enabled and runId == autoKitRun and store.equippedKit ~= nil and AutoKitFunctions[store.equippedKit] and Toggles[store.equippedKit] and Toggles[store.equippedKit].Enabled then
 					pcall(AutoKitFunctions[store.equippedKit])
 				end
 			else
 				pcall(function()
-					conn:Disconnect()
+					if conn ~= nil then conn:Disconnect() end
+					if connSingle ~= nil then connSingle:Disconnect() end
 				end)
 				shared.EmberAutoKit = nil
 			end
@@ -26380,7 +26494,7 @@ end
 		Name = 'Legit Range',
 		Default = autoKitState.Legit == true,
 		Function = function(enabled)
-			if not initialLoad then
+			if not initialLoad and not autoKitSwitching then
 				pcall(saveAutoKitState, AutoKit.Enabled, enabled, Toggles)
 			end
 		end
@@ -26401,7 +26515,7 @@ end
 			Name = kitName(v),
 			Default = autoKitState.Kits[v] ~= false,
 			Function = function(enabled)
-				if not initialLoad then
+				if not initialLoad and not autoKitSwitching then
 					pcall(saveAutoKitState, AutoKit.Enabled, Legit and Legit.Enabled, Toggles)
 				end
 			end
@@ -29854,23 +29968,44 @@ local function getHotbarSlot(itemName)
 end
 
 local function switchToAndUseTool(block, legit)
-	local tool = getBestTool(block.Name)
-	if tool and (entityLibrary.isAlive and lplr.Character:FindFirstChild("HandInvItem") and lplr.Character.HandInvItem.Value ~= tool.tool) then
-		if legit then
-			if getHotbarSlot(tool.itemType) then
-				bedwars.Store:dispatch({
-					type = "InventorySelectHotbarSlot",
-					slot = getHotbarSlot(tool.itemType)
-				})
-				vapeEvents.InventoryChanged.Event:Wait()
-				updateitem:Fire(inputobj)
-				return true
-			else
-				return false
-			end
-		end
-		switchItem(tool.tool)
+	if block == nil then
+		return false
 	end
+	local tool = getBestTool(block.Name)
+	if tool == nil or tool.tool == nil or tool.tool.Parent == nil then
+		return false
+	end
+	local character = lplr.Character
+	local handInv = character and character:FindFirstChild("HandInvItem")
+	if not entityLibrary.isAlive or handInv == nil then
+		return false
+	end
+	if handInv.Value == tool.tool then
+		return true
+	end
+	local now = workspace:GetServerTimeNow()
+	if (tonumber(store.killauraMeleeUntil) or 0) > now then
+		return false
+	end
+	local sword = store.tools and store.tools.sword and store.tools.sword.tool
+	if not legit and sword ~= nil and handInv.Value == sword and (now - ((bedwars.SwordController and bedwars.SwordController.lastAttack) or 0)) <= 0.4 then
+		return false
+	end
+	if legit then
+		if getHotbarSlot(tool.itemType) then
+			bedwars.Store:dispatch({
+				type = "InventorySelectHotbarSlot",
+				slot = getHotbarSlot(tool.itemType)
+			})
+			vapeEvents.InventoryChanged.Event:Wait()
+			updateitem:Fire(inputobj)
+			return handInv.Value == tool.tool
+		else
+			return false
+		end
+	end
+	switchItem(tool.tool)
+	return handInv.Value == tool.tool
 end
 
 local function getLastCovered(pos, normal)
@@ -30109,7 +30244,7 @@ run(function()
 			if block and block.Parent ~= nil then
 				if ((entityLibrary.LocalPosition or entityLibrary.character.HumanoidRootPart.Position) - (blockpos * 3)).magnitude > 30 then return end
 				store.blockPlace = tick() + 0.1
-				switchToAndUseTool(block)
+				if not switchToAndUseTool(block) then return end
 				blockhealthbarpos = {
 					blockPosition = blockpos
 				}
