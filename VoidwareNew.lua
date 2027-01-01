@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.9.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.10.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1080 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1089 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.9.0"
+local BUNDLE_VERSION = "2.10.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.9.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.10.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -22848,7 +22848,38 @@ run(function()
 	local AnimationTween
 	local Limit
 	local LegitAura
+	local HitReg
+	local HitSync
 	local Particles, Boxes = {}, {}
+	local hitTokens, hitTokenAt, lastLandedAt, nextSwingAt, lastAttackAt = 0, 0, 0, 0, 0
+	local hitTokenCap = 5
+	local targetHitAt = {}
+	local function getHitTokenCap(maxTargets)
+		return math.max(1, math.min(tonumber(maxTargets) or 5, 5))
+	end
+	local function refillHitTokens(tokens, tokenAt, now, hitReg, cap)
+		if tokenAt == 0 then
+			return cap, now
+		end
+		local refill = hitReg > 0 and (hitReg / 10) or 0
+		return math.min(cap, tokens + (now - tokenAt) * refill), now
+	end
+	local function canSwingHit(tokens, hitReg)
+		return hitReg == 0 or tokens >= 1
+	end
+	local function getHitPingSeconds()
+		local ok, ping = pcall(function()
+			local stats = game:GetService("Stats")
+			local item = stats and stats.Network and stats.Network.ServerStatsItem and stats.Network.ServerStatsItem["Data Ping"]
+			if item ~= nil then
+				return item:GetValue() / 1000
+			end
+		end)
+		if ok and type(ping) == "number" then
+			return math.clamp(ping, 0, 0.4)
+		end
+		return 0.05
+	end
 	local anims, AnimDelay, AnimTween, armC0 = vape.Libraries.auraanims, tick()
 	local AttackRemote = {FireServer = function() end}
 	task.spawn(function()
@@ -22948,6 +22979,19 @@ run(function()
 			if callback then
 				lastSwingServerTime = Workspace:GetServerTimeNow()
                 lastSwingServerTimeDelta = 0
+				hitTokens = 0
+				hitTokenAt = 0
+				lastLandedAt = 0
+				lastAttackAt = 0
+				nextSwingAt = 0
+				table.clear(targetHitAt)
+				pcall(function()
+					Killaura:Clean(vapeEvents.EntityDamageEvent.Event:Connect(function(damage)
+						if damage and damage.fromEntity == entitylib.character then
+							lastLandedAt = Workspace:GetServerTimeNow()
+						end
+					end))
+				end)
 				
 				if RangeCircle.Enabled then
 					createRangeCircle()
@@ -23023,13 +23067,42 @@ run(function()
 							TweenService:Create(RangeCirclePart, TweenInfo.new(0.2, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {Position = entitylib.character.HumanoidRootPart.Position - Vector3.new(0, entitylib.character.Humanoid.HipHeight, 0)}):Play()
 						end
 					end)
+
 					local attacked, sword, meta = {}, getAttackData()
 					Attacking = false
 					store.KillauraTarget = nil
 					pcall(function() vapeTargetInfo.Targets.Killaura = nil end)
+					local chosen, chosenAt = nil, nil
 					if sword then
 						if sigridcheck and entitylib.isAlive and lplr.Character:FindFirstChild("elk") then return end
 						local isClaw = string.find(string.lower(tostring(sword and sword.itemType or "")), "summoner_claw")
+						local now = workspace:GetServerTimeNow()
+						local swordCooldown = tonumber(meta and meta.sword and meta.sword.attackSpeed) or 0.3
+						if swordCooldown <= 0 then
+							swordCooldown = 0.3
+						end
+						swordCooldown = math.clamp(swordCooldown, 0.1, 1)
+						hitTokenCap = getHitTokenCap(MaxTargets.Value)
+						hitTokens, hitTokenAt = refillHitTokens(hitTokens, hitTokenAt, now, HitReg.Value, hitTokenCap)
+						local swingReady = now >= nextSwingAt
+						if swingReady and HitSync.Enabled and lastAttackAt > 0 and lastLandedAt <= lastAttackAt and now < lastAttackAt + swordCooldown + getHitPingSeconds() then
+							swingReady = false
+						end
+						local handInv = lplr.Character and lplr.Character:FindFirstChild("HandInvItem")
+						if sword.tool and handInv ~= nil and handInv.Value ~= sword.tool then
+							if now >= nextSwingAt then
+								pcall(function()
+									if handInv.Value == nil then
+										coreswitch(sword.tool, true)
+										corehotbarswitch()
+									else
+										switchItem(sword.tool, 0)
+									end
+								end)
+							end
+							nextSwingAt = math.max(nextSwingAt, now + 0.15)
+							swingReady = false
+						end
 						local plrs = entitylib.AllPosition({
 							Range = Range.Value,
 							Wallcheck = Targets.Walls.Enabled or nil,
@@ -23040,7 +23113,6 @@ run(function()
 							Sort = sortmethods[Sort.Value]
 						})
 						if #plrs > 0 then
-							--switchItem(sword.tool, 0)
 							if store.equippedKit == "ember" and shared.EmberAutoKit and sword.itemType == "infernal_saber" then
 								bedwars.Client:Get(remotes.HellBladeRelease):FireServer({chargeTime = 1, player = lplr, weapon = sword.tool})
 							end
@@ -23053,14 +23125,17 @@ run(function()
 										local a, b = getItemNear("pickaxe")
 										if a ~= nil and a.tool ~= nil then
 											sword = a
+											switchItem(sword.tool, 0)
 										end
 									end
-									switchItem(sword.tool, 0)
 								end)
-								--if workspace:GetServerTimeNow() - bedwars.SwordController.lastAttack < OneTapCooldown.Value/10 then continue end
+								if not v.RootPart then continue end
 								local delta = (v.RootPart.Position - selfpos)
-								local angle = math.acos(localfacing:Dot((delta * Vector3.new(1, 0, 1)).Unit))
-								if angle > (math.rad(AngleSlider.Value) / 2) then continue end
+								local flat = delta * Vector3.new(1, 0, 1)
+								if flat.Magnitude > 0.01 then
+									local angle = math.acos(math.clamp(localfacing:Dot(flat.Unit), -1, 1))
+									if angle > (math.rad(AngleSlider.Value) / 2) then continue end
+								end
 
 								table.insert(attacked, v)
 								targetinfo.Targets[v] = tick() + 1
@@ -23074,53 +23149,70 @@ run(function()
 										Player = plr.Player
 									}
 								end)
-								if not Attacking then
+								local actualRoot = v.Character and v.Character.PrimaryPart
+								if actualRoot ~= nil and actualRoot.Parent ~= nil then
+									local key = v.Character
+									local hitAt = targetHitAt[key]
+									if hitAt == nil or hitAt <= now then
+										local seenAt = hitAt or 0
+										if chosen == nil or seenAt < chosenAt then
+											chosen, chosenAt = v, seenAt
+										end
+									end
+								end
+							end
+
+							if chosen ~= nil and swingReady and canSwingHit(hitTokens, HitReg.Value) then
+								local v = chosen
+								local actualRoot = v.Character and v.Character.PrimaryPart
+								if actualRoot ~= nil and actualRoot.Parent ~= nil then
+									local targetDelta = actualRoot.Position - selfpos
+									local dir = CFrame.lookAt(selfpos, actualRoot.Position).LookVector
+									local reach = tonumber(meta and meta.sword and meta.sword.attackRange) or 14.4
+									reach = math.max(reach - 0.01, 0.1)
+									local pos = selfpos + dir * math.max(targetDelta.Magnitude - reach, 0)
+									if HitReg.Value > 0 then
+										hitTokens = hitTokens - 1
+									end
+									nextSwingAt = now + swordCooldown
+									lastAttackAt = now
+									targetHitAt[v.Character] = now + swordCooldown
 									Attacking = true
 									store.KillauraTarget = v
 									if not isClaw then
 										if not Swing.Enabled and AnimDelay <= tick() and not LegitAura.Enabled then
-											AnimDelay = tick() + (meta.sword.respectAttackSpeedForEffects and meta.sword.attackSpeed or 0.25)
-											bedwars.SwordController:playSwordEffect(meta, false)
-											if meta.displayName:find(' Scythe') then
-												bedwars.ScytheController:playLocalAnimation()
+											AnimDelay = tick() + ((meta and meta.sword and meta.sword.respectAttackSpeedForEffects and meta.sword.attackSpeed) or 0.25)
+											pcall(function() bedwars.SwordController:playSwordEffect(meta, false) end)
+											if meta.displayName and meta.displayName:find(' Scythe') then
+												pcall(function() bedwars.ScytheController:playLocalAnimation() end)
 											end
-	
 											if vape.ThreadFix then
 												setthreadidentity(8)
 											end
 										end
 									end
-								end
-								local actualRoot = v.Character.PrimaryPart
-								if actualRoot then
-									local dir = CFrame.lookAt(selfpos, actualRoot.Position).LookVector
-									local pos = selfpos + dir * math.max(delta.Magnitude - 14.399, 0)
-
-									bedwars.SwordController.lastAttack = workspace:GetServerTimeNow()
-                                    bedwars.SwordController.lastSwingServerTime = workspace:GetServerTimeNow()
-
-									lastSwingServerTimeDelta = workspace:GetServerTimeNow() - lastSwingServerTime
-                                    lastSwingServerTime = workspace:GetServerTimeNow()
-
-									store.attackReach = (delta.Magnitude * 100) // 1 / 100
+									bedwars.SwordController.lastAttack = now
+									bedwars.SwordController.lastSwingServerTime = now
+									lastSwingServerTimeDelta = now - lastSwingServerTime
+									lastSwingServerTime = now
+									store.attackReach = (targetDelta.Magnitude * 100) // 1 / 100
 									store.attackReachUpdate = tick() + 1
 									if isClaw then
 										KaidaController:request(v.Character)
 									else
 										AttackRemote:FireServer({
-                                            weapon = sword.tool,
-                                            entityInstance = v.Character,
-                                            chargedAttack = {chargeRatio = 0},
-                                            validate = {
-                                                raycast = {
-                                                    cameraPosition = {value = pos},
-                                                    cursorDirection = {value = dir}
-                                                },
-                                                targetPosition = {value = actualRoot.Position},
-                                                selfPosition = {value = pos}
-                                            },
-                                            --lastSwingServerTimeDelta = lastSwingServerTimeDelta
-                                        })
+											weapon = sword.tool,
+											entityInstance = v.Character,
+											chargedAttack = {chargeRatio = 0},
+											validate = {
+												raycast = {
+													cameraPosition = {value = pos},
+													cursorDirection = {value = dir}
+												},
+												targetPosition = {value = actualRoot.Position},
+												selfPosition = {value = pos}
+											}
+										})
 									end
 								end
 							end
@@ -23153,6 +23245,8 @@ run(function()
 				until not Killaura.Enabled
 			else
 				store.KillauraTarget = nil
+				table.clear(targetHitAt)
+				nextSwingAt = 0
 				for _, v in Boxes do
 					v.Adornee = nil
 				end
@@ -23241,6 +23335,18 @@ run(function()
 		Max = 120,
 		Default = 60,
 		Suffix = 'hz'
+	})
+	HitReg = Killaura:CreateSlider({
+		Name = 'Hit Reg',
+		Min = 0,
+		Max = 40,
+		Default = 30,
+		Tooltip = 'Most hits Killaura sends every 10 seconds. 0 = no limit. Lower it if you still see ghost hits.'
+	})
+	HitSync = Killaura:CreateToggle({
+		Name = 'Sync to landed hits',
+		Default = true,
+		Tooltip = 'Waits for your sword cooldown after a hit lands before swinging again.'
 	})
 	MaxTargets = Killaura:CreateSlider({
 		Name = 'Max targets',
@@ -27397,16 +27503,20 @@ run(function()
 	})
 end)
 
+
 local function getBestTool(block)
 	bedwars.ItemTable = bedwars.ItemTable or bedwars.ItemMeta
 	local tool = nil
 	local blockmeta = bedwars.ItemTable[block]
-	local blockType = blockmeta.block and blockmeta.block.breakType
+	local blockType = blockmeta and blockmeta.block and blockmeta.block.breakType
+	if block == "iron_ore" or block == "iron_ore_mesh_block" then
+		blockType = blockType or "stone"
+	end
 	if blockType then
 		local best = 0
 		for i,v in pairs(store.localInventory.inventory.items) do
 			local meta = bedwars.ItemTable[v.itemType]
-			if meta.breakBlock and meta.breakBlock[blockType] and meta.breakBlock[blockType] >= best then
+			if meta and meta.breakBlock and meta.breakBlock[blockType] and meta.breakBlock[blockType] >= best then
 				best = meta.breakBlock[blockType]
 				tool = v
 			end
@@ -27463,12 +27573,22 @@ local function getBestBreakSide(pos)
 	for i,v in pairs(cachedNormalSides) do
 		local sidehardness = 0
 		for i2,v2 in pairs(GetPlacedBlocksNear(pos, v)) do
-			local blockmeta = bedwars.ItemTable[v2].block
+
+			local blockEntry = bedwars.ItemTable[v2]
+			local blockmeta = blockEntry and blockEntry.block
 			sidehardness = sidehardness + (blockmeta and blockmeta.health or 10)
 			if blockmeta then
 				local tool = getBestTool(v2)
 				if tool then
-					sidehardness = sidehardness - bedwars.ItemTable[tool.itemType].breakBlock[blockmeta.breakType]
+					local toolMeta = bedwars.ItemTable[tool.itemType]
+					local breakType = blockmeta.breakType
+					if v2 == "iron_ore" or v2 == "iron_ore_mesh_block" then
+						breakType = breakType or "stone"
+					end
+					local value = toolMeta and toolMeta.breakBlock and toolMeta.breakBlock[breakType]
+					if value then
+						sidehardness = sidehardness - value
+					end
 				end
 			end
 		end
@@ -29778,7 +29898,9 @@ run(function()
 			self.healthbarMaid:DoCleaning()
 			self.healthbarBlockRef = blockRef
 			local create = bedwars.Roact.createElement
-			local percent = math.clamp(health / maxHealth, 0, 1)
+			local maxHealthValue = tonumber(maxHealth) or 0
+			local blockDisplayName = (bedwars.ItemMeta[block.Name] and bedwars.ItemMeta[block.Name].displayName) or tostring(block.Name)
+			local percent = maxHealthValue > 0 and math.clamp((tonumber(health) or 0) / maxHealthValue, 0, 1) or 0
 			local cleanCheck = true
 			local part = Instance.new('Part')
 			part.Size = Vector3.one
@@ -29816,7 +29938,7 @@ run(function()
 						Size = UDim2.fromOffset(145, 14),
 						Position = UDim2.fromOffset(13, 12),
 						BackgroundTransparency = 1,
-						Text = bedwars.ItemMeta[block.Name].displayName or block.Name,
+						Text = blockDisplayName,
 						TextXAlignment = Enum.TextXAlignment.Left,
 						TextYAlignment = Enum.TextYAlignment.Top,
 						TextColor3 = Color3.new(),
@@ -29827,7 +29949,7 @@ run(function()
 						Size = UDim2.fromOffset(145, 14),
 						Position = UDim2.fromOffset(12, 11),
 						BackgroundTransparency = 1,
-						Text = bedwars.ItemMeta[block.Name].displayName or block.Name,
+						Text = blockDisplayName,
 						TextXAlignment = Enum.TextXAlignment.Left,
 						TextYAlignment = Enum.TextYAlignment.Top,
 						TextColor3 = color.Dark(uipallet.Text, 0.16),
@@ -29866,16 +29988,107 @@ run(function()
 			end)
 		end
 	
-		local newpercent = math.clamp((health - changeHealth) / maxHealth, 0, 1)
+		local maxHealthValue = tonumber(maxHealth) or 0
+		local newpercent = maxHealthValue > 0 and math.clamp(((tonumber(health) or 0) - (tonumber(changeHealth) or 0)) / maxHealthValue, 0, 1) or 0
 		tweenService:Create(self.healthbarProgressRef:getValue(), TweenInfo.new(0.3), {
 			Size = UDim2.fromScale(newpercent, 1), BackgroundColor3 = Color3.fromHSV(math.clamp(newpercent / 2.5, 0, 1), 0.89, 0.75)
 		}):Play()
 	end
 
+
 	local healthbarblocktable = {
 		blockHealth = -1,
 		breakingBlockPosition = Vector3.zero
 	}
+
+	local oreHealthBars = {}
+	local function isNukerOre(v)
+		if v == nil then return false end
+		local okName, name = pcall(function() return tostring(v.Name) end)
+		name = okName and name or ""
+		if name == "iron_ore" or name == "iron_ore_mesh_block" then
+			return true
+		end
+		local okTag, tagged = pcall(function() return collectionService:HasTag(v, "iron_ore_mesh_block") end)
+		return okTag and tagged == true
+	end
+	local function removeOreHealthBar(block)
+		local gui = oreHealthBars[block]
+		if gui ~= nil then
+			pcall(function() gui:Destroy() end)
+			oreHealthBars[block] = nil
+		end
+	end
+	local function clearOreHealthBars()
+		for block, gui in pairs(oreHealthBars) do
+			pcall(function() gui:Destroy() end)
+		end
+		table.clear(oreHealthBars)
+	end
+	local function updateOreHealthBar(block, health, maxHealth)
+		if block == nil or block.Parent == nil then return end
+		local gui = oreHealthBars[block]
+		if gui == nil or gui.Parent == nil then
+			local ok, created = pcall(function()
+				local billboard = Instance.new("BillboardGui")
+				billboard.Name = "NukerOreHealth"
+				billboard.Adornee = block
+				billboard.AlwaysOnTop = true
+				billboard.StudsOffsetWorldSpace = Vector3.new(0, 2.5, 0)
+				billboard.Size = UDim2.fromOffset(112, 26)
+				billboard.MaxDistance = 60
+				local title = Instance.new("TextLabel")
+				title.Name = "Title"
+				title.BackgroundTransparency = 1
+				title.Size = UDim2.new(1, 0, 0, 14)
+				title.Font = Enum.Font.GothamBold
+				title.TextSize = 11
+				title.TextColor3 = Color3.fromRGB(240, 242, 248)
+				title.TextStrokeTransparency = 0.35
+				title.Text = "Iron Ore"
+				title.Parent = billboard
+				local track = Instance.new("Frame")
+				track.Name = "Track"
+				track.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
+				track.BorderSizePixel = 0
+				track.Position = UDim2.new(0, 6, 0, 17)
+				track.Size = UDim2.new(1, -12, 0, 5)
+				track.Parent = billboard
+				local trackCorner = Instance.new("UICorner")
+				trackCorner.CornerRadius = UDim.new(1, 0)
+				trackCorner.Parent = track
+				local fill = Instance.new("Frame")
+				fill.Name = "Fill"
+				fill.BackgroundColor3 = Color3.fromRGB(92, 220, 122)
+				fill.BorderSizePixel = 0
+				fill.Size = UDim2.fromScale(1, 1)
+				fill.Parent = track
+				local fillCorner = Instance.new("UICorner")
+				fillCorner.CornerRadius = UDim.new(1, 0)
+				fillCorner.Parent = fill
+				billboard.Parent = block
+				return billboard
+			end)
+			if not ok or created == nil then
+				return
+			end
+			gui = created
+			oreHealthBars[block] = gui
+		end
+		local maxHealthValue = tonumber(maxHealth) or 0
+		local healthValue = tonumber(health) or 0
+		local percent = maxHealthValue > 0 and math.clamp(healthValue / maxHealthValue, 0, 1) or 0
+		local title = gui:FindFirstChild("Title")
+		if title ~= nil then
+			title.Text = string.format("Iron Ore  %d/%d", math.floor(healthValue + 0.5), math.floor(maxHealthValue + 0.5))
+		end
+		local track = gui:FindFirstChild("Track")
+		local fill = track and track:FindFirstChild("Fill")
+		if fill ~= nil then
+			fill.Size = UDim2.fromScale(percent, 1)
+			fill.BackgroundColor3 = Color3.fromHSV(percent * 0.33, 0.85, 0.85)
+		end
+	end
 
 	local breakBlock = function(pos, effects, normal, bypass, anim)
 		if vape.Modules.InfiniteFly and vape.Modules.InfiniteFly.Enabled then
@@ -29906,26 +30119,38 @@ run(function()
 						hitPosition = blockpos * 3,
 						hitNormal = Vector3.FromNormalId(normal)
 					}):andThen(function(result)
+
 						if result ~= "failed" then
 							failedBreak = 0
+							local blockMaxHealth = tonumber(block:GetAttribute("MaxHealth")) or tonumber(block:GetAttribute("Health")) or 100
 							if healthbarblocktable.blockHealth == -1 or blockhealthbarpos.blockPosition ~= healthbarblocktable.breakingBlockPosition then
 								local blockdata = bedwars.BlockController:getStore():getBlockData(blockhealthbarpos.blockPosition)
 								local blockhealth = blockdata and (blockdata:GetAttribute("Health") or blockdata:GetAttribute(lplr.Name .. "_Health")) or block:GetAttribute("Health")
-								healthbarblocktable.blockHealth = blockhealth
+								healthbarblocktable.blockHealth = tonumber(blockhealth) or blockMaxHealth
 								healthbarblocktable.breakingBlockPosition = blockhealthbarpos.blockPosition
 							end
-							healthbarblocktable.blockHealth = result == "destroyed" and 0 or healthbarblocktable.blockHealth
-							blockdmg = bedwars.BlockController:calculateBlockDamage(lplr, blockhealthbarpos)
+							healthbarblocktable.blockHealth = result == "destroyed" and 0 or (tonumber(healthbarblocktable.blockHealth) or 0)
+							local okDamage, damage = pcall(function()
+								return bedwars.BlockController:calculateBlockDamage(lplr, blockhealthbarpos)
+							end)
+							blockdmg = okDamage and (tonumber(damage) or 0) or 10
 							healthbarblocktable.blockHealth = math.max(healthbarblocktable.blockHealth - blockdmg, 0)
 							if effects then
-								customHealthbar(bedwars.BlockBreaker, blockhealthbarpos, healthbarblocktable.blockHealth, block:GetAttribute("MaxHealth"), blockdmg, block)
+								if isNukerOre(block) then
+									updateOreHealthBar(block, healthbarblocktable.blockHealth, blockMaxHealth)
+								else
+									pcall(function()
+										customHealthbar(bedwars.BlockBreaker, blockhealthbarpos, healthbarblocktable.blockHealth, blockMaxHealth, blockdmg, block)
+									end)
+								end
 								--bedwars.BlockBreaker:updateHealthbar(blockhealthbarpos, healthbarblocktable.blockHealth, block:GetAttribute("MaxHealth"), blockdmg, block)
 								if healthbarblocktable.blockHealth <= 0 then
-									bedwars.BlockBreaker.breakEffect:playBreak(block.Name, blockhealthbarpos.blockPosition, lplr)
+									removeOreHealthBar(block)
+									pcall(function() bedwars.BlockBreaker.breakEffect:playBreak(block.Name, blockhealthbarpos.blockPosition, lplr) end)
 									bedwars.BlockBreaker.healthbarMaid:DoCleaning()
 									healthbarblocktable.breakingBlockPosition = Vector3.zero
 								else
-									bedwars.BlockBreaker.breakEffect:playHit(block.Name, blockhealthbarpos.blockPosition, lplr)
+									pcall(function() bedwars.BlockBreaker.breakEffect:playHit(block.Name, blockhealthbarpos.blockPosition, lplr) end)
 								end
 							end
 							local animation
@@ -30007,33 +30232,103 @@ run(function()
 	local nukerironore = {Enabled = false}
 	local nukerbeds = {Enabled = false}
 	local nukerclosestblock = {Enabled = false}
+
 	local nukercustom = {RefreshValues = function() end, ObjectList = {}}
 	local luckyblocktable = {}
+	local oreScanAt = 0
+	local function isWantedNukerBlock(v)
+		if v == nil then return false end
+		local okPart, part = pcall(function() return v.Parent ~= nil and v:IsA("BasePart") end)
+		if not okPart or not part then return false end
+		if nukerironore.Enabled and isNukerOre(v) then
+			return true
+		end
+		local name = tostring(v.Name)
+		if nukerluckyblock.Enabled and name:find("lucky") then
+			return true
+		end
+		return table.find(nukercustom.ObjectList, v.Name) ~= nil
+	end
+	local function addNukerBlock(v)
+		if isWantedNukerBlock(v) and table.find(luckyblocktable, v) == nil then
+			table.insert(luckyblocktable, v)
+		end
+	end
+	local function removeNukerBlock(v)
+		removeOreHealthBar(v)
+		local index = table.find(luckyblocktable, v)
+		if index ~= nil then
+			table.remove(luckyblocktable, index)
+		end
+	end
+	local function scanNukerOres()
+		for block, gui in pairs(oreHealthBars) do
+			if block.Parent == nil then
+				pcall(function() gui:Destroy() end)
+				oreHealthBars[block] = nil
+			end
+		end
+		if type(store.blocks) == "table" then
+			for _, v in pairs(store.blocks) do
+				addNukerBlock(v)
+			end
+		end
+		pcall(function()
+			for _, v in pairs(collectionService:GetTagged("iron_ore_mesh_block")) do
+				addNukerBlock(v)
+			end
+		end)
+		pcall(function()
+			local map = workspace:FindFirstChild("Map")
+			local blocks = map and map:FindFirstChild("Blocks")
+			if blocks ~= nil then
+				for _, v in pairs(blocks:GetChildren()) do
+					addNukerBlock(v)
+				end
+			end
+		end)
+	end
+	local function refreshNukerBlocks()
+		for index = #luckyblocktable, 1, -1 do
+			if not isWantedNukerBlock(luckyblocktable[index]) then
+				removeOreHealthBar(luckyblocktable[index])
+				table.remove(luckyblocktable, index)
+			end
+		end
+		scanNukerOres()
+	end
+	local function connectNukerSignal(connection)
+		table.insert(Nuker.Connections, connection)
+	end
 
 	local nearbed = false
 
 	Nuker = vape.Categories.Minigames:CreateModule({
 		Name = "Nuker",
 		Function = function(callback)
+
 			if callback then
 				bedwars.ItemTable = bedwars.ItemTable or bedwars.ItemMeta
-				for i,v in pairs(store.blocks) do
-					if table.find(nukercustom.ObjectList, v.Name) or (nukerluckyblock.Enabled and v.Name:find("lucky")) or (nukerironore.Enabled and v.Name == "iron_ore") then
-						table.insert(luckyblocktable, v)
+				refreshNukerBlocks()
+				connectNukerSignal(collectionService:GetInstanceAddedSignal("block"):Connect(addNukerBlock))
+				connectNukerSignal(collectionService:GetInstanceRemovedSignal("block"):Connect(removeNukerBlock))
+				connectNukerSignal(collectionService:GetInstanceAddedSignal("iron_ore_mesh_block"):Connect(addNukerBlock))
+				connectNukerSignal(collectionService:GetInstanceRemovedSignal("iron_ore_mesh_block"):Connect(removeNukerBlock))
+				pcall(function()
+					local map = workspace:FindFirstChild("Map")
+					local blocks = map and map:FindFirstChild("Blocks")
+					if blocks then
+						connectNukerSignal(blocks.ChildAdded:Connect(addNukerBlock))
+						connectNukerSignal(blocks.ChildRemoved:Connect(removeNukerBlock))
 					end
-				end
-				table.insert(Nuker.Connections, collectionService:GetInstanceAddedSignal("block"):Connect(function(v)
-					if table.find(nukercustom.ObjectList, v.Name) or (nukerluckyblock.Enabled and v.Name:find("lucky")) or (nukerironore.Enabled and v.Name == "iron_ore") then
-						table.insert(luckyblocktable, v)
-					end
-				end))
-				table.insert(Nuker.Connections, collectionService:GetInstanceRemovedSignal("block"):Connect(function(v)
-					if table.find(nukercustom.ObjectList, v.Name) or (nukerluckyblock.Enabled and v.Name:find("lucky")) or (nukerironore.Enabled and v.Name == "iron_ore") then
-						table.remove(luckyblocktable, table.find(luckyblocktable, v))
-					end
-				end))
+				end)
+
 				task.spawn(function()
 					repeat
+						if nukerironore.Enabled and tick() >= oreScanAt then
+							oreScanAt = tick() + 1
+							scanNukerOres()
+						end
 						nearbed = false
 						if (not nukernofly.Enabled or not vape.Modules.Fly.Enabled) then
 							local broke = not entityLibrary.isAlive
@@ -30075,10 +30370,19 @@ run(function()
 							for i, obj in pairs(luckyblocktable) do
 								if broke then break end
 								if nearbed then break end
+
 								if entityLibrary.isAlive then
-									if obj and obj.Parent ~= nil then
-										if ((entityLibrary.LocalPosition or entityLibrary.character.HumanoidRootPart.Position) - obj.Position).magnitude <= nukerrange.Value and (nukerown.Enabled or obj:GetAttribute("PlacedByUserId") ~= lplr.UserId) then
-											if tool and bedwars.ItemTable[tool.Name].breakBlock and bedwars.BlockController:isBlockBreakable({blockPosition = obj.Position / 3}, lplr) then
+									if obj and obj.Parent ~= nil and obj.Position ~= nil then
+										if ((entityLibrary.LocalPosition or entityLibrary.character.HumanoidRootPart.Position) - obj.Position).magnitude <= nukerrange.Value and (isNukerOre(obj) or nukerown.Enabled or obj:GetAttribute("PlacedByUserId") ~= lplr.UserId) then
+											local blockPos = obj.Position / 3
+											pcall(function()
+												local resolved = bedwars.BlockController:getBlockPosition(obj.Position)
+												if resolved ~= nil then
+													blockPos = resolved
+												end
+											end)
+											local toolMeta = tool and bedwars.ItemTable[tool.Name]
+											if toolMeta and toolMeta.breakBlock and bedwars.BlockController:isBlockBreakable({blockPosition = blockPos}, lplr) then
 												breakBlock(obj.Position, nukereffects.Enabled, getBestBreakSide(obj.Position), true, nukeranimation.Enabled)
 												task.wait(nukerslowmode.Value ~= 0 and nukerslowmode.Value/10 or 0)
 												break
@@ -30091,11 +30395,14 @@ run(function()
 						task.wait()
 					until (not Nuker.Enabled)
 				end)
+
 			else
 				luckyblocktable = {}
+				clearOreHealthBars()
+				oreScanAt = 0
 			end
 		end,
-		Tooltip = "Automatically destroys beds & luckyblocks around you."
+		Tooltip = "Automatically destroys beds, luckyblocks and base iron ores around you."
 	})
 	nukerslowmode = Nuker:CreateSlider({
 		Name = "Break Slowmode",
@@ -30120,6 +30427,7 @@ run(function()
 		Function = function(callback)
 			if not callback then
 				bedwars.BlockBreaker.healthbarMaid:DoCleaning()
+				clearOreHealthBars()
 			end
 		 end,
 		Default = true
@@ -30147,47 +30455,28 @@ run(function()
         Default = false,
         Tooltip = "Breaks the closest block when targeting beds, making it less blatant."
     })
+
 	nukerluckyblock = Nuker:CreateToggle({
 		Name = "Break LuckyBlocks",
 		Function = function(callback)
-			if callback then
-				luckyblocktable = {}
-				for i,v in pairs(store.blocks) do
-					if table.find(nukercustom.ObjectList, v.Name) or (nukerluckyblock.Enabled and v.Name:find("lucky")) or (nukerironore.Enabled and v.Name == "iron_ore") then
-						table.insert(luckyblocktable, v)
-					end
-				end
-			else
-				luckyblocktable = {}
-			end
+			refreshNukerBlocks()
 		 end,
 		Default = true
 	})
+
 	nukerironore = Nuker:CreateToggle({
 		Name = "Break IronOre",
 		Function = function(callback)
-			if callback then
-				luckyblocktable = {}
-				for i,v in pairs(store.blocks) do
-					if table.find(nukercustom.ObjectList, v.Name) or (nukerluckyblock.Enabled and v.Name:find("lucky")) or (nukerironore.Enabled and v.Name == "iron_ore") then
-						table.insert(luckyblocktable, v)
-					end
-				end
-			else
-				luckyblocktable = {}
-			end
-		end
+			refreshNukerBlocks()
+		end,
+		Default = true
 	})
+
 	nukercustom = Nuker:CreateTextList({
 		Name = "NukerList",
 		TempText = "block (tesla_trap)",
 		AddFunction = function()
-			luckyblocktable = {}
-			for i,v in pairs(store.blocks) do
-				if table.find(nukercustom.ObjectList, v.Name) or (nukerluckyblock.Enabled and v.Name:find("lucky")) then
-					table.insert(luckyblocktable, v)
-				end
-			end
+			refreshNukerBlocks()
 		end
 	})
 end)
