@@ -1,0 +1,24 @@
+name: import
+on:
+  push:
+    paths:
+      - .github/workflows/import.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Replace bundle from temp host
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 -o VoidwareNew.lua "https://envs.sh/CViVekSg.lua"
+          test "$(stat -c%s VoidwareNew.lua)" = "1125804"
+          echo "5a58a30f24a1a9e63fe0f07105a8490490040b76a1ed48e16ba173bf9a14d71d  VoidwareNew.lua" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VoidwareNew.lua
+          git commit -m "Update VoidwareNew.lua to 2.8.1"
+          git push
