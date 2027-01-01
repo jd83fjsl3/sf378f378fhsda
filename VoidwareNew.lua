@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.7.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.8.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -19,10 +19,12 @@
 	   NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua,
 	   games/6872274481.lua and games/VW6872265039.lua.
 	   Code files are refreshed when the copy on disk differs from the bundle.
-	   games/universal.lua is patched: it does not load the Luraph-obfuscated thingy2.lua helper
-	   in a background task, and it initializes/guards whitelist.data.BlacklistedUsers (the
-	   plain file read it without creating it, which threw a console error with the player's
-	   UserId every 10 seconds). guis/new.lua is patched so a toggled module square changes to
+	   games/universal.lua is patched: it drops the Luraph thingy2.lua helper task, creates
+	   and guards whitelist.data.BlacklistedUsers (the plain file threw a console error with
+	   the player's UserId every 10 seconds), and appends the plain-Lua Shaders module in
+	   Render: sunset-first presets (Sunset default), Strength, Reflections, Quality,
+	   Realtime Lighting, Auto Exposure, Weather, Theme Menu, Preset Time, Depth Of Field,
+	   with full restore when off. guis/new.lua is patched so a toggled module square changes to
 	   the accent/rainbow color immediately (moduleapi:RefreshStateVisual) and the hovered local
 	   is declared before Toggle. games/6872274481.lua (Bedwars match script) is patched so its
 	   run() wrapper always uses pcall, AutoKit (Utility) is created even if an earlier module
@@ -65,8 +67,8 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1041 KB raw (17 text/Lua entries, 0 base64 entries).
-	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) are not embedded; the plain code downloads them from GitHub when it needs them (online).
+	- 17 files, 1074 KB raw (17 text/Lua entries, 0 base64 entries).
+	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
 	  removed before the plain NewMainScript runs, so old cached Luraph copies cannot execute.
@@ -80,8 +82,7 @@
 	- VW-Add per-game scripts and the VWExtra loading screen are embedded as URL answers only.
 
 	WHY THE DEFAULT BUILD IS SMALL
-	- A short error body (for example the 9-byte "Not found" from a 404 page) or a too-large
-	  script can make loadstring return nil ("attempt to call a nil value"). This build is small.
+	- A too-large script or a short 404 body makes loadstring return nil. This build stays small.
 
 	OPTIONS (near the top of this file, right after these comments)
 	- offlineDevMode (default true): sets shared.VoidDev and shared.VapeDeveloper true so the
@@ -103,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.7.0"
+local BUNDLE_VERSION = "2.8.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -117,7 +118,7 @@ local OPTIONS = {
 	-- The bundled games/6872274481.lua (Bedwars match script) is patched to always use pcall in
 	-- its run() wrapper, and the bundled games/VW6872265039.lua (lobby script) adds AutoKit in
 	-- the Utility category. Lobby AutoKit settings are saved to vape/AutoKit.txt and the match
-	-- AutoKit turns on from that file.
+	-- AutoKit turns on from that file. Shaders is in universal.lua.
 	-- If you set it false, the plain NewMainScript deletes the local copies and downloads the
 	-- upstream files (including the unpatched games/universal.lua with the Luraph thingy2.lua
 	-- helper), and stale shared.VoidDev / shared.VapeDeveloper flags are cleared.
@@ -16733,7 +16734,1047 @@ run(function()
 			end
 		end
 	})
-end)]=] },
+end)
+-- ============================================================================
+-- VoidwareNew 2.8.0 - Shaders (appended to the embedded games/universal.lua)
+--
+-- Sunset-first lighting presets in the Render category. The official VWRewrite
+-- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
+-- bloom, sun rays, weather particles and a matching menu colour. This plain-Lua
+-- remake adds a dedicated Sunset preset (the official preset list has no Sunset
+-- entry) and restores every original lighting property when it turns off.
+--
+-- Presets: Sunset (default), Golden Hour, Photoreal, Midnight, Nebula,
+-- Neon City, Storm, Winter, Sakura, Inferno, Noir, Competitive.
+-- ============================================================================
+run(function()
+	local Shaders, Preset, Strength, Reflections, Quality, RealtimeLighting, AutoExposure, Weather, ThemeMenu, PresetTime, DepthOfField
+
+	local THEME_FILE = "vape/profiles/shaders-theme.json"
+	local WHITE = Color3.new(1, 1, 1)
+	local RGB = Color3.fromRGB
+	local MATERIAL
+	pcall(function()
+		MATERIAL = game:GetService("MaterialService")
+	end)
+
+	local PRESET_ORDER = {
+		"Sunset",
+		"Golden Hour",
+		"Photoreal",
+		"Midnight",
+		"Nebula",
+		"Neon City",
+		"Storm",
+		"Winter",
+		"Sakura",
+		"Inferno",
+		"Noir",
+		"Competitive",
+	}
+
+	-- Quality scales the reflection strength and the weather particle count.
+	local QUALITY_REFLECTIONS = { Ultra = 1, High = 1, Balanced = 0.85, Medium = 0.7, Low = 0.4 }
+	local QUALITY_PARTICLES = { Ultra = 1.25, High = 1, Balanced = 0.85, Medium = 0.7, Low = 0.4 }
+
+	local function skyTexture(back, down, front, left, right, up)
+		local prefix = "rbxassetid://"
+		return {
+			SkyboxBk = prefix .. back,
+			SkyboxDn = prefix .. down,
+			SkyboxFt = prefix .. front,
+			SkyboxLf = prefix .. left,
+			SkyboxRt = prefix .. right,
+			SkyboxUp = prefix .. up,
+		}
+	end
+
+	local SKYBOXES = {
+		Sunset = skyTexture(415688378, 415688193, 415688242, 415688310, 415688274, 415688354),
+		Galaxy = skyTexture(8539982183, 8539981943, 8539981721, 8539981424, 8539980766, 8539981085),
+		Nebula = skyTexture(5260808177, 5260653793, 5260817288, 5260800833, 5260811073, 5260824661),
+		Pink = skyTexture(271042516, 271077243, 271042556, 271042310, 271042467, 271077958),
+	}
+
+	local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
+	local SPARKLE = "rbxasset://textures/particles/sparkles_main.dds"
+
+	local function keypointSequence(...)
+		local values = { ... }
+		local points = {}
+		for i = 1, #values, 2 do
+			points[#points + 1] = NumberSequenceKeypoint.new(values[i], values[i + 1])
+		end
+		return NumberSequence.new(points)
+	end
+
+	local PARTICLES = {}
+	PARTICLES.Rain = {
+		offset = 35,
+		area = Vector3.new(150, 1, 150),
+		Texture = SMOKE,
+		Color = ColorSequence.new(RGB(200, 212, 228)),
+		Size = NumberSequence.new(0.14),
+		Squash = NumberSequence.new(3),
+		Transparency = NumberSequence.new(0.45),
+		Orientation = Enum.ParticleOrientation.VelocityParallel,
+		EmissionDirection = Enum.NormalId.Bottom,
+		Rate = 700,
+		Lifetime = NumberRange.new(0.6, 0.8),
+		Speed = NumberRange.new(90, 110),
+	}
+	PARTICLES.Snow = {
+		offset = 30,
+		area = Vector3.new(150, 1, 150),
+		Texture = SMOKE,
+		Color = ColorSequence.new(RGB(255, 255, 255)),
+		Size = NumberSequence.new(0.3),
+		Transparency = NumberSequence.new(0.15),
+		EmissionDirection = Enum.NormalId.Bottom,
+		Rate = 280,
+		Lifetime = NumberRange.new(10, 14),
+		Speed = NumberRange.new(4, 7),
+		SpreadAngle = Vector2.new(25, 25),
+		Acceleration = Vector3.new(1.5, 0, 0.5),
+		RotSpeed = NumberRange.new(-60, 60),
+	}
+	PARTICLES.Petals = {
+		offset = 25,
+		area = Vector3.new(120, 1, 120),
+		Texture = SMOKE,
+		Color = ColorSequence.new(RGB(255, 170, 205), RGB(255, 225, 238)),
+		Size = NumberSequence.new(0.22),
+		Squash = NumberSequence.new(-1.5),
+		EmissionDirection = Enum.NormalId.Bottom,
+		Rate = 90,
+		Lifetime = NumberRange.new(10, 14),
+		Speed = NumberRange.new(2, 4),
+		SpreadAngle = Vector2.new(40, 40),
+		Acceleration = Vector3.new(2.5, -1.2, 1),
+		Rotation = NumberRange.new(0, 360),
+		RotSpeed = NumberRange.new(-120, 120),
+	}
+	PARTICLES.Embers = {
+		offset = -4,
+		area = Vector3.new(90, 1, 90),
+		Texture = SPARKLE,
+		Color = ColorSequence.new(RGB(255, 150, 50), RGB(255, 60, 10)),
+		Size = keypointSequence(0, 0.18, 1, 0),
+		Transparency = keypointSequence(0, 0.1, 1, 1),
+		LightEmission = 1,
+		LightInfluence = 0,
+		EmissionDirection = Enum.NormalId.Top,
+		Rate = 70,
+		Lifetime = NumberRange.new(3, 5),
+		Speed = NumberRange.new(3, 7),
+		SpreadAngle = Vector2.new(25, 25),
+		Acceleration = Vector3.new(0.6, 1.2, 0.3),
+	}
+	PARTICLES.Fireflies = {
+		offset = 0,
+		area = Vector3.new(80, 18, 80),
+		Texture = SPARKLE,
+		Color = ColorSequence.new(RGB(205, 255, 120)),
+		Size = keypointSequence(0, 0, 0.5, 0.22, 1, 0),
+		LightEmission = 1,
+		LightInfluence = 0,
+		Rate = 25,
+		Lifetime = NumberRange.new(4, 7),
+		Speed = NumberRange.new(0.5, 1.5),
+		SpreadAngle = Vector2.new(180, 180),
+	}
+	PARTICLES.Dust = {
+		offset = 0,
+		area = Vector3.new(70, 20, 70),
+		Texture = SPARKLE,
+		Color = ColorSequence.new(RGB(255, 225, 170)),
+		Size = NumberSequence.new(0.08),
+		Transparency = NumberSequence.new(0.5),
+		LightEmission = 0.6,
+		Rate = 40,
+		Lifetime = NumberRange.new(8, 12),
+		Speed = NumberRange.new(0.2, 0.6),
+		SpreadAngle = Vector2.new(180, 180),
+	}
+	PARTICLES.Stardust = {
+		offset = 0,
+		area = Vector3.new(90, 30, 90),
+		Texture = SPARKLE,
+		Color = ColorSequence.new(RGB(190, 120, 255), RGB(110, 220, 255)),
+		Size = keypointSequence(0, 0, 0.5, 0.15, 1, 0),
+		LightEmission = 1,
+		LightInfluence = 0,
+		Rate = 45,
+		Lifetime = NumberRange.new(5, 8),
+		Speed = NumberRange.new(0.3, 1),
+		SpreadAngle = Vector2.new(180, 180),
+	}
+	PARTICLES.NeonRain = {
+		offset = 35,
+		area = Vector3.new(150, 1, 150),
+		Texture = SMOKE,
+		Color = ColorSequence.new(RGB(255, 80, 210), RGB(80, 220, 255)),
+		Size = NumberSequence.new(0.12),
+		Squash = NumberSequence.new(3),
+		Transparency = NumberSequence.new(0.35),
+		LightEmission = 0.8,
+		Orientation = Enum.ParticleOrientation.VelocityParallel,
+		EmissionDirection = Enum.NormalId.Bottom,
+		Rate = 500,
+		Lifetime = NumberRange.new(0.6, 0.8),
+		Speed = NumberRange.new(90, 110),
+	}
+
+	local PRESETS = {}
+
+	-- New flagship preset. A full sunset: the FlamingSunset skybox with a warm, hazy
+	-- atmosphere, pink-lit clouds, soft long shadows, golden bloom and sun rays, plus
+	-- glowing embers and sunlit dust drifting around the camera.
+	PRESETS.Sunset = {
+		accent = RGB(255, 138, 72),
+		time = 17.9,
+		lighting = {
+			Brightness = 2.05,
+			Ambient = RGB(58, 36, 50),
+			OutdoorAmbient = RGB(150, 92, 96),
+			ColorShift_Top = RGB(255, 160, 105),
+			ColorShift_Bottom = RGB(86, 40, 74),
+			ShadowSoftness = 0.22,
+			ExposureCompensation = -0.05,
+		},
+		atmosphere = { Density = 0.4, Offset = 0.12, Color = RGB(255, 155, 105), Decay = RGB(135, 64, 96), Glare = 0.52, Haze = 2.4 },
+		skybox = "Sunset",
+		clouds = { Cover = 0.62, Density = 0.5, Color = RGB(250, 160, 135) },
+		grade = { Brightness = 0.01, Contrast = 0.16, Saturation = 0.22, TintColor = RGB(255, 220, 200) },
+		bloom = { Intensity = 0.85, Size = 28, Threshold = 1.05 },
+		rays = { Intensity = 0.13, Spread = 0.85 },
+		particles = { "Embers", "Dust" },
+		particleRate = 0.75,
+	}
+	PRESETS["Golden Hour"] = {
+		accent = RGB(255, 170, 70),
+		time = 17.4,
+		lighting = {
+			Brightness = 2.2,
+			Ambient = RGB(45, 30, 25),
+			OutdoorAmbient = RGB(140, 100, 78),
+			ColorShift_Top = RGB(255, 190, 120),
+			ColorShift_Bottom = RGB(60, 30, 20),
+			ShadowSoftness = 0.15,
+			ExposureCompensation = -0.15,
+		},
+		atmosphere = { Density = 0.38, Offset = 0.1, Color = RGB(255, 200, 150), Decay = RGB(170, 110, 80), Glare = 0.45, Haze = 2 },
+		clouds = { Cover = 0.5, Density = 0.45, Color = RGB(255, 215, 180) },
+		grade = { Brightness = 0.02, Contrast = 0.12, Saturation = 0.18, TintColor = RGB(255, 232, 205) },
+		bloom = { Intensity = 0.5, Size = 30, Threshold = 1.3 },
+		rays = { Intensity = 0.09, Spread = 0.8 },
+		particles = "Dust",
+	}
+	PRESETS.Photoreal = {
+		accent = RGB(120, 180, 255),
+		lighting = {
+			Brightness = 3,
+			Ambient = RGB(25, 25, 30),
+			OutdoorAmbient = RGB(110, 115, 125),
+			ColorShift_Top = RGB(255, 247, 235),
+			ColorShift_Bottom = RGB(0, 0, 0),
+			ShadowSoftness = 0.08,
+		},
+		atmosphere = { Density = 0.3, Offset = 0.25, Color = RGB(199, 207, 217), Decay = RGB(104, 112, 124), Glare = 0.25, Haze = 1.3 },
+		clouds = { Cover = 0.55, Density = 0.5, Color = RGB(255, 255, 255) },
+		grade = { Brightness = 0.01, Contrast = 0.14, Saturation = 0.06, TintColor = RGB(255, 249, 240) },
+		bloom = { Intensity = 0.45, Size = 26, Threshold = 1.4 },
+		rays = { Intensity = 0.035, Spread = 0.6 },
+	}
+	PRESETS.Midnight = {
+		accent = RGB(90, 120, 255),
+		time = 0.2,
+		lighting = {
+			Brightness = 1.2,
+			Ambient = RGB(20, 25, 45),
+			OutdoorAmbient = RGB(60, 75, 120),
+			ColorShift_Top = RGB(140, 170, 255),
+			ColorShift_Bottom = RGB(10, 10, 30),
+			ShadowSoftness = 0.2,
+			ExposureCompensation = 0.35,
+		},
+		atmosphere = { Density = 0.35, Offset = 0.2, Color = RGB(60, 75, 120), Decay = RGB(25, 30, 60), Glare = 0, Haze = 1 },
+		sky = { StarCount = 5000, MoonAngularSize = 14, CelestialBodiesShown = true },
+		clouds = { Cover = 0.4, Density = 0.3, Color = RGB(70, 80, 120) },
+		grade = { Brightness = 0.02, Contrast = 0.16, Saturation = -0.1, TintColor = RGB(215, 225, 255) },
+		bloom = { Intensity = 0.8, Size = 24, Threshold = 0.95 },
+		particles = "Fireflies",
+	}
+	PRESETS.Storm = {
+		accent = RGB(120, 150, 165),
+		time = 14,
+		lighting = {
+			Brightness = 1.4,
+			Ambient = RGB(40, 42, 48),
+			OutdoorAmbient = RGB(90, 95, 105),
+			ColorShift_Top = RGB(180, 190, 200),
+			ColorShift_Bottom = RGB(20, 22, 26),
+			ShadowSoftness = 0.45,
+			ExposureCompensation = -0.1,
+		},
+		atmosphere = { Density = 0.5, Offset = 0.05, Color = RGB(130, 135, 145), Decay = RGB(80, 85, 95), Glare = 0, Haze = 3 },
+		clouds = { Cover = 0.95, Density = 0.9, Color = RGB(70, 72, 80) },
+		grade = { Brightness = -0.02, Contrast = 0.18, Saturation = -0.3, TintColor = RGB(220, 230, 240) },
+		bloom = { Intensity = 0.3, Size = 20, Threshold = 1.6 },
+		particles = "Rain",
+		lightning = true,
+	}
+	PRESETS.Winter = {
+		accent = RGB(140, 220, 255),
+		time = 13,
+		lighting = {
+			Brightness = 2.4,
+			Ambient = RGB(60, 70, 85),
+			OutdoorAmbient = RGB(160, 180, 205),
+			ColorShift_Top = RGB(220, 235, 255),
+			ColorShift_Bottom = RGB(80, 100, 130),
+			ShadowSoftness = 0.25,
+			ExposureCompensation = 0.15,
+		},
+		atmosphere = { Density = 0.42, Offset = 0.15, Color = RGB(215, 230, 245), Decay = RGB(150, 170, 195), Glare = 0.3, Haze = 2.2 },
+		clouds = { Cover = 0.8, Density = 0.6, Color = RGB(235, 240, 250) },
+		grade = { Brightness = 0.03, Contrast = 0.1, Saturation = -0.12, TintColor = RGB(225, 240, 255) },
+		bloom = { Intensity = 0.6, Size = 28, Threshold = 1.2 },
+		rays = { Intensity = 0.05, Spread = 0.5 },
+		particles = "Snow",
+	}
+	PRESETS.Sakura = {
+		accent = RGB(255, 140, 190),
+		time = 15.5,
+		lighting = {
+			Brightness = 2.6,
+			Ambient = RGB(55, 40, 50),
+			OutdoorAmbient = RGB(170, 135, 155),
+			ColorShift_Top = RGB(255, 210, 230),
+			ColorShift_Bottom = RGB(70, 40, 60),
+			ShadowSoftness = 0.2,
+			ExposureCompensation = 0.1,
+		},
+		atmosphere = { Density = 0.33, Offset = 0.2, Color = RGB(255, 200, 220), Decay = RGB(190, 130, 160), Glare = 0.4, Haze = 1.6 },
+		skybox = "Pink",
+		clouds = { Cover = 0.5, Density = 0.4, Color = RGB(255, 225, 235) },
+		grade = { Brightness = 0.02, Contrast = 0.08, Saturation = 0.15, TintColor = RGB(255, 232, 240) },
+		bloom = { Intensity = 0.65, Size = 30, Threshold = 1.15 },
+		rays = { Intensity = 0.06, Spread = 0.7 },
+		particles = "Petals",
+	}
+	PRESETS.Inferno = {
+		accent = RGB(255, 80, 40),
+		time = 18.3,
+		lighting = {
+			Brightness = 2,
+			Ambient = RGB(60, 20, 10),
+			OutdoorAmbient = RGB(150, 60, 30),
+			ColorShift_Top = RGB(255, 120, 50),
+			ColorShift_Bottom = RGB(90, 20, 0),
+			ShadowSoftness = 0.2,
+			ExposureCompensation = 0.05,
+		},
+		atmosphere = { Density = 0.48, Offset = 0.05, Color = RGB(255, 110, 60), Decay = RGB(120, 30, 10), Glare = 0.6, Haze = 3 },
+		skybox = "Sunset",
+		clouds = { Cover = 0.7, Density = 0.7, Color = RGB(120, 50, 30) },
+		grade = { Brightness = 0, Contrast = 0.22, Saturation = 0.2, TintColor = RGB(255, 215, 190) },
+		bloom = { Intensity = 0.9, Size = 26, Threshold = 1 },
+		rays = { Intensity = 0.1, Spread = 0.8 },
+		particles = "Embers",
+	}
+	PRESETS.Nebula = {
+		accent = RGB(170, 90, 255),
+		time = 0,
+		lighting = {
+			Brightness = 1.5,
+			Ambient = RGB(45, 25, 70),
+			OutdoorAmbient = RGB(110, 70, 160),
+			ColorShift_Top = RGB(190, 130, 255),
+			ColorShift_Bottom = RGB(40, 10, 70),
+			ShadowSoftness = 0.2,
+			ExposureCompensation = 0.3,
+		},
+		atmosphere = { Density = 0.3, Offset = 0.3, Color = RGB(120, 80, 170), Decay = RGB(60, 30, 100), Glare = 0.2, Haze = 1.2 },
+		skybox = "Galaxy",
+		grade = { Brightness = 0.02, Contrast = 0.14, Saturation = 0.2, TintColor = RGB(235, 220, 255) },
+		bloom = { Intensity = 0.85, Size = 30, Threshold = 1 },
+		particles = "Stardust",
+	}
+	PRESETS["Neon City"] = {
+		accent = RGB(255, 60, 200),
+		time = 22,
+		lighting = {
+			Brightness = 1.3,
+			Ambient = RGB(40, 20, 55),
+			OutdoorAmbient = RGB(90, 60, 130),
+			ColorShift_Top = RGB(255, 70, 200),
+			ColorShift_Bottom = RGB(0, 170, 255),
+			ShadowSoftness = 0.15,
+			ExposureCompensation = 0.3,
+		},
+		atmosphere = { Density = 0.4, Offset = 0.1, Color = RGB(90, 40, 130), Decay = RGB(20, 10, 50), Glare = 0.5, Haze = 2 },
+		skybox = "Nebula",
+		grade = { Brightness = 0.02, Contrast = 0.2, Saturation = 0.3, TintColor = RGB(240, 220, 255) },
+		bloom = { Intensity = 1.1, Size = 24, Threshold = 0.9 },
+		particles = "NeonRain",
+	}
+	PRESETS.Noir = {
+		accent = RGB(230, 230, 230),
+		lighting = {
+			Brightness = 2.4,
+			Ambient = RGB(30, 30, 30),
+			OutdoorAmbient = RGB(120, 120, 120),
+			ColorShift_Top = RGB(255, 255, 255),
+			ColorShift_Bottom = RGB(0, 0, 0),
+			ShadowSoftness = 0.05,
+		},
+		atmosphere = { Density = 0.35, Offset = 0.2, Color = RGB(170, 170, 170), Decay = RGB(80, 80, 80), Glare = 0, Haze = 1.8 },
+		grade = { Brightness = -0.02, Contrast = 0.35, Saturation = -1, TintColor = RGB(255, 255, 255) },
+		bloom = { Intensity = 0.5, Size = 22, Threshold = 1.3 },
+		particles = "Rain",
+		particleRate = 0.35,
+	}
+	PRESETS.Competitive = {
+		accent = RGB(80, 255, 140),
+		lighting = {
+			Brightness = 2.5,
+			Ambient = RGB(80, 80, 85),
+			OutdoorAmbient = RGB(140, 140, 145),
+			ColorShift_Top = RGB(255, 255, 255),
+			ColorShift_Bottom = RGB(0, 0, 0),
+			ShadowSoftness = 0.3,
+			ExposureCompensation = 0.1,
+		},
+		atmosphere = { Density = 0.2, Offset = 0.3, Color = RGB(200, 210, 220), Decay = RGB(140, 150, 160), Glare = 0, Haze = 0 },
+		grade = { Brightness = 0.02, Contrast = 0.1, Saturation = 0.12, TintColor = RGB(255, 255, 255) },
+		bloom = { Intensity = 0.25, Size = 18, Threshold = 2 },
+	}
+
+	-- ------------------------------------------------------------------------
+	-- Property tracker: remembers original values and keeps the preset applied
+	-- when the game changes a lighting property (for example a day cycle).
+	-- ------------------------------------------------------------------------
+	local NIL = {}
+	local savedProps = {}
+	local targets = {}
+	local watchers = {}
+	local created = {}
+	local weatherParts = {}
+	local lightningEffect = nil
+	local gradeEffect, bloomEffect, raysEffect
+	local activePreset = nil
+	local activeReflectionScale = 1
+	local themeActive = false
+	local applying = false
+	local generation = 0
+	local watchTimes = {}
+
+	local function resolve(value, original)
+		if type(value) == "function" then
+			return value(original)
+		end
+		return value
+	end
+
+	local function valuesEqual(a, b)
+		if type(a) == "number" and type(b) == "number" then
+			return math.abs(a - b) < 0.001
+		end
+		if typeof(a) == "Color3" and typeof(b) == "Color3" then
+			return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < 0.003
+		end
+		return a == b
+	end
+
+	local function saveOriginal(obj, prop)
+		if not obj then return end
+		local saved = savedProps[obj]
+		if not saved then
+			saved = {}
+			savedProps[obj] = saved
+		end
+		if saved[prop] == nil then
+			local ok, old = pcall(function() return obj[prop] end)
+			if not ok then return end
+			saved[prop] = old == nil and NIL or old
+		end
+	end
+
+	local function setTracked(obj, prop, value)
+		if not obj then return end
+		saveOriginal(obj, prop)
+		local saved = savedProps[obj]
+		if not saved or saved[prop] == nil then return end
+		local original = saved[prop]
+		if original == NIL then original = nil end
+		targets[obj] = targets[obj] or {}
+		targets[obj][prop] = value
+		local wanted = resolve(value, original)
+		applying = true
+		pcall(function() obj[prop] = wanted end)
+		applying = false
+	end
+
+	local function watchProperty(obj, prop)
+		if not obj then return end
+		watchers[obj] = watchers[obj] or {}
+		if watchers[obj][prop] then return end
+		pcall(function()
+			local conn = obj:GetPropertyChangedSignal(prop):Connect(function()
+				if applying then return end
+				local value = targets[obj] and targets[obj][prop]
+				if value == nil then return end
+				local saved = savedProps[obj]
+				if not saved then return end
+				local original = saved[prop]
+				if original == NIL then original = nil end
+				local wanted = resolve(value, original)
+				local current = obj[prop]
+				if valuesEqual(current, wanted) then return end
+				local key = tostring(obj) .. ":" .. prop
+				local now = os.clock()
+				if now - (watchTimes[key] or 0) < 0.1 then return end
+				watchTimes[key] = now
+				saved[prop] = current == nil and NIL or current
+				applying = true
+				pcall(function() obj[prop] = wanted end)
+				applying = false
+			end)
+			watchers[obj][prop] = conn
+		end)
+	end
+
+	local function newObject(className, props, parent)
+		local obj = Instance.new(className)
+		pcall(function() obj.Name = "VoidwareShaders" end)
+		for prop, value in pairs(props or {}) do
+			if value ~= nil then
+				pcall(function() obj[prop] = value end)
+			end
+		end
+		pcall(function() obj.Parent = parent or lightingService end)
+		created[#created + 1] = obj
+		return obj
+	end
+
+	local function clearAll()
+		generation = generation + 1
+		weatherParts = {}
+		lightningEffect = nil
+		gradeEffect, bloomEffect, raysEffect = nil, nil, nil
+		activePreset = nil
+		activeReflectionScale = 1
+		for _, map in pairs(watchers) do
+			for _, conn in pairs(map) do
+				pcall(function() conn:Disconnect() end)
+			end
+		end
+		watchers = {}
+		watchTimes = {}
+		applying = true
+		for obj, props in pairs(savedProps) do
+			for prop, old in pairs(props) do
+				pcall(function()
+					if old == NIL then
+						obj[prop] = nil
+					else
+						obj[prop] = old
+					end
+				end)
+			end
+		end
+		applying = false
+		savedProps = {}
+		targets = {}
+		for _, obj in ipairs(created) do
+			pcall(function() obj:Destroy() end)
+		end
+		created = {}
+	end
+
+	-- ------------------------------------------------------------------------
+	-- Menu colour: Theme Menu stores the old GUI Theme in a small file, applies
+	-- the preset's accent colour and puts the old colour back when turned off.
+	-- ------------------------------------------------------------------------
+	-- The official Shaders module writes vape/profiles/shaders-theme.json as JSON
+	-- ({"Hue":..,"Sat":..,"Value":..,"Rainbow":..}). Read that form (and the older
+	-- comma text line) so a theme saved by the official module is restored correctly.
+	local function parseTheme(data)
+		if type(data) ~= "string" then return nil end
+		local function valid(h, s, v)
+			if type(h) ~= "number" or type(s) ~= "number" or type(v) ~= "number" then return false end
+			if h ~= h or s ~= s or v ~= v then return false end
+			return h >= 0 and h <= 1 and s >= 0 and s <= 1 and v >= 0 and v <= 1
+		end
+		local body = data:match("^%s*{(.-)}%s*$")
+		if body then
+			local function num(key)
+				local raw = body:match('"' .. key .. '"%s*:%s*([%-%+%d%.eE]+)')
+				return raw and tonumber(raw) or nil
+			end
+			local h, s, v = num("Hue"), num("Sat"), num("Value")
+			if not valid(h, s, v) then return nil end
+			local rb = body:match('"Rainbow"%s*:%s*(%a+)')
+			local cc = body:match('"CustomColor"%s*:%s*(%a+)')
+			local notch = num("Notch")
+			if notch and (notch < 1 or notch > 7 or notch ~= math.floor(notch)) then
+				notch = nil
+			end
+			return {
+				hue = h,
+				sat = s,
+				value = v,
+				rainbow = rb == "true",
+				notch = notch,
+				custom = cc ~= "false",
+			}
+		end
+		local ch, cs, cv, crb = data:match("^%s*([^,]+),([^,]+),([^,]+),([01])%s*$")
+		if ch then
+			local h, s, v = tonumber(ch), tonumber(cs), tonumber(cv)
+			if valid(h, s, v) then
+				return { hue = h, sat = s, value = v, rainbow = crb == "1", custom = true }
+			end
+		end
+		return nil
+	end
+
+	local function applyMenuTheme(accent)
+		local gui = vape and vape.GUIColor
+		if not gui or not accent then return end
+		local existing = nil
+		pcall(function()
+			if type(isfile) == "function" and type(readfile) == "function" and isfile(THEME_FILE) then
+				existing = parseTheme(readfile(THEME_FILE))
+			end
+		end)
+		if not existing then
+			local notch = tonumber(gui.Notch)
+			if notch and (notch < 1 or notch > 7 or notch ~= math.floor(notch)) then
+				notch = nil
+			end
+			local payload = string.format(
+				'{"Hue":%.5f,"Sat":%.5f,"Value":%.5f,"Rainbow":%s,"Notch":%s,"CustomColor":%s}',
+				tonumber(gui.Hue) or 0,
+				tonumber(gui.Sat) or 0,
+				tonumber(gui.Value) or 0,
+				gui.Rainbow and "true" or "false",
+				notch and string.format("%d", notch) or "null",
+				gui.CustomColor and "true" or "false"
+			)
+			pcall(function()
+				if type(writefile) == "function" then
+					writefile(THEME_FILE, payload)
+				end
+			end)
+		end
+		themeActive = true
+		if gui.Rainbow then
+			pcall(gui.Toggle, gui)
+		end
+		local h, s, v = accent:ToHSV()
+		pcall(gui.SetValue, gui, h, s, v)
+	end
+
+	local function restoreMenuTheme()
+		if not themeActive then return end
+		local gui = vape and vape.GUIColor
+		if not gui then return end
+		themeActive = false
+		local data
+		pcall(function()
+			if type(isfile) == "function" and type(readfile) == "function" and isfile(THEME_FILE) then
+				data = readfile(THEME_FILE)
+			end
+		end)
+		local theme = parseTheme(data)
+		if theme then
+			if theme.custom == false and theme.notch then
+				pcall(gui.SetValue, gui, nil, nil, nil, theme.notch)
+			else
+				pcall(gui.SetValue, gui, theme.hue, theme.sat, theme.value)
+			end
+			if theme.rainbow and not gui.Rainbow then
+				pcall(gui.Toggle, gui)
+			elseif not theme.rainbow and gui.Rainbow then
+				pcall(gui.Toggle, gui)
+			end
+		end
+		pcall(function()
+			if type(isfile) == "function" and type(delfile) == "function" and isfile(THEME_FILE) then
+				delfile(THEME_FILE)
+			end
+		end)
+	end
+
+	local function flashLightning(effect)
+		if not effect then return end
+		pcall(function()
+			tweenService:Create(effect, TweenInfo.new(0.05), { Brightness = 0.45 }):Play()
+			task.wait(0.06)
+			tweenService:Create(effect, TweenInfo.new(0.35), { Brightness = 0 }):Play()
+			task.wait(0.36)
+			if math.random() < 0.4 then
+				tweenService:Create(effect, TweenInfo.new(0.04), { Brightness = 0.3 }):Play()
+				task.wait(0.05)
+				tweenService:Create(effect, TweenInfo.new(0.45), { Brightness = 0 }):Play()
+			end
+		end)
+	end
+
+	-- ------------------------------------------------------------------------
+	-- Apply and restore
+	-- ------------------------------------------------------------------------
+	local function applyShaders()
+		clearAll()
+		if not Shaders or not Shaders.Enabled then return end
+
+		local preset = PRESETS[Preset.Value] or PRESETS.Sunset
+		local strength = tonumber(Strength.Value) or 1
+		local reflectionStrength = tonumber(Reflections.Value) or 1
+		local quality = Quality.Value or "High"
+		local reflectionScale = QUALITY_REFLECTIONS[quality] or 1
+		local particleScale = QUALITY_PARTICLES[quality] or 1
+		local lighting = preset.lighting or {}
+		activePreset = preset
+		activeReflectionScale = reflectionScale
+
+		for prop, value in pairs(lighting) do
+			setTracked(lightingService, prop, value)
+			if prop ~= "ExposureCompensation" then
+				watchProperty(lightingService, prop)
+			end
+		end
+		if lighting.ExposureCompensation == nil then
+			saveOriginal(lightingService, "ExposureCompensation")
+		end
+
+		setTracked(lightingService, "EnvironmentSpecularScale", function() return reflectionStrength * reflectionScale end)
+		watchProperty(lightingService, "EnvironmentSpecularScale")
+		setTracked(lightingService, "EnvironmentDiffuseScale", 1)
+		watchProperty(lightingService, "EnvironmentDiffuseScale")
+		setTracked(lightingService, "GlobalShadows", true)
+		watchProperty(lightingService, "GlobalShadows")
+
+		if preset.time ~= nil and PresetTime.Enabled then
+			setTracked(lightingService, "ClockTime", preset.time)
+			watchProperty(lightingService, "ClockTime")
+		end
+
+		if RealtimeLighting.Enabled then
+			local hasStyle, realistic = pcall(function() return Enum.LightingStyle.Realistic end)
+			setTracked(lightingService, "Technology", Enum.Technology.Future)
+			if hasStyle and realistic then
+				setTracked(lightingService, "LightingStyle", realistic)
+			end
+			setTracked(lightingService, "PrioritizeLightingQuality", true)
+			if MATERIAL then
+				setTracked(MATERIAL, "Use2022Materials", true)
+			end
+		end
+
+		local atmosphere = lightingService:FindFirstChildOfClass("Atmosphere")
+		if not atmosphere and preset.atmosphere then
+			atmosphere = newObject("Atmosphere", {}, lightingService)
+		end
+		if atmosphere and preset.atmosphere then
+			for prop, value in pairs(preset.atmosphere) do
+				setTracked(atmosphere, prop, value)
+			end
+		end
+
+		local sky = lightingService:FindFirstChildOfClass("Sky")
+		if preset.skybox and SKYBOXES[preset.skybox] then
+			if sky then
+				setTracked(sky, "Parent", function() return nil end)
+			end
+			sky = newObject("Sky", SKYBOXES[preset.skybox], lightingService)
+		elseif preset.sky and not sky then
+			sky = newObject("Sky", {}, lightingService)
+		end
+		if sky and preset.sky then
+			for prop, value in pairs(preset.sky) do
+				setTracked(sky, prop, value)
+			end
+		end
+
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain and preset.clouds then
+			local clouds = terrain:FindFirstChildOfClass("Clouds")
+			if not clouds then
+				clouds = newObject("Clouds", {}, terrain)
+			end
+			for prop, value in pairs(preset.clouds) do
+				setTracked(clouds, prop, value)
+			end
+		end
+
+		local grade = preset.grade
+		if grade then
+			gradeEffect = newObject("ColorCorrectionEffect", {
+				Brightness = (grade.Brightness or 0) * strength,
+				Contrast = (grade.Contrast or 0) * strength,
+				Saturation = (grade.Saturation or 0) * strength,
+				TintColor = WHITE:Lerp(grade.TintColor or WHITE, strength),
+			})
+		end
+		if preset.bloom then
+			bloomEffect = newObject("BloomEffect", {
+				Intensity = (preset.bloom.Intensity or 0) * strength,
+				Size = preset.bloom.Size,
+				Threshold = preset.bloom.Threshold,
+			})
+		end
+		if preset.rays then
+			raysEffect = newObject("SunRaysEffect", {
+				Intensity = (preset.rays.Intensity or 0) * strength,
+				Spread = preset.rays.Spread,
+			})
+		end
+		if DepthOfField.Enabled then
+			newObject("DepthOfFieldEffect", {
+				FarIntensity = 0.15,
+				FocusDistance = 40,
+				InFocusRadius = 90,
+				NearIntensity = 0,
+			})
+		end
+
+		weatherParts = {}
+		lightningEffect = nil
+		if Weather.Enabled and preset.particles then
+			local camera = workspace.CurrentCamera
+			if camera then
+				local names = preset.particles
+				if type(names) == "string" then
+					names = { names }
+				end
+				for _, name in ipairs(names) do
+					local def = PARTICLES[name]
+					if def then
+						local part = newObject("Part", {
+							Name = "VoidwareShadersWeather",
+							Anchored = true,
+							CanCollide = false,
+							CanQuery = false,
+							CanTouch = false,
+							CastShadow = false,
+							Transparency = 1,
+							Size = def.area,
+						}, camera)
+						local emitter = Instance.new("ParticleEmitter")
+						pcall(function()
+							emitter.Shape = Enum.ParticleEmitterShape.Box
+							emitter.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume
+						end)
+						pcall(function() emitter.LightInfluence = 1 end)
+						for prop, value in pairs(def) do
+							if prop ~= "offset" and prop ~= "area" then
+								pcall(function() emitter[prop] = value end)
+							end
+						end
+						pcall(function() emitter.Rate = (def.Rate or 0) * (preset.particleRate or 1) * particleScale end)
+						pcall(function() emitter.Parent = part end)
+						weatherParts[#weatherParts + 1] = { Part = part, Offset = def.offset or 0 }
+					end
+				end
+			end
+			if preset.lightning then
+				lightningEffect = newObject("ColorCorrectionEffect", { Brightness = 0, Name = "VoidwareShadersLightning" })
+			end
+		end
+
+		if ThemeMenu.Enabled then
+			applyMenuTheme(preset.accent)
+		else
+			restoreMenuTheme()
+		end
+
+		local baseExposure = tonumber(lightingService.ExposureCompensation) or 0
+		local loopGeneration = generation
+		task.spawn(function()
+			local lastExtra = 0
+			local nextFlash = os.clock() + math.random(8, 16)
+			while generation == loopGeneration and Shaders.Enabled do
+				pcall(function()
+					local camera = workspace.CurrentCamera
+					if not camera then return end
+					local frame = camera.CFrame
+
+					local extra = 0
+					if AutoExposure.Enabled then
+						local okRay, covered = pcall(function()
+							local params = RaycastParams.new()
+							params.FilterType = Enum.RaycastFilterType.Exclude
+							local filter = { camera }
+							local character = lplr and lplr.Character
+							if character then
+								filter[#filter + 1] = character
+							end
+							params.FilterDescendantsInstances = filter
+							return workspace:Raycast(frame.Position, Vector3.new(0, 120, 0), params) ~= nil
+						end)
+						if okRay then
+							if covered then
+								extra = 0.25
+							else
+								extra = -0.35 * math.max(frame.LookVector.Y, 0)
+							end
+							extra = math.floor(extra * 20 + 0.5) / 20
+						end
+					end
+					if extra ~= lastExtra then
+						lastExtra = extra
+						pcall(function()
+							lightingService.ExposureCompensation = baseExposure + extra
+						end)
+					end
+
+					for _, item in ipairs(weatherParts) do
+						pcall(function()
+							if item.Part.Parent ~= camera then
+								item.Part.Parent = camera
+							end
+							item.Part.CFrame = CFrame.new(frame.Position + Vector3.new(0, item.Offset, 0))
+						end)
+					end
+
+					if lightningEffect and os.clock() >= nextFlash then
+						nextFlash = os.clock() + math.random(10, 22)
+						task.spawn(function()
+							flashLightning(lightningEffect)
+						end)
+					end
+				end)
+				task.wait(0.2)
+			end
+		end)
+	end
+
+	local function reapply()
+		if Shaders and Shaders.Enabled then
+			applyShaders()
+		end
+	end
+
+	-- Sliders update in place (no full rebuild while dragging).
+	local function updateStrength()
+		if not (Shaders and Shaders.Enabled) or not activePreset then return end
+		local strength = tonumber(Strength.Value) or 1
+		local grade = activePreset.grade
+		if gradeEffect and grade then
+			pcall(function()
+				gradeEffect.Brightness = (grade.Brightness or 0) * strength
+				gradeEffect.Contrast = (grade.Contrast or 0) * strength
+				gradeEffect.Saturation = (grade.Saturation or 0) * strength
+				gradeEffect.TintColor = WHITE:Lerp(grade.TintColor or WHITE, strength)
+			end)
+		end
+		if bloomEffect and activePreset.bloom then
+			pcall(function()
+				bloomEffect.Intensity = (activePreset.bloom.Intensity or 0) * strength
+			end)
+		end
+		if raysEffect and activePreset.rays then
+			pcall(function()
+				raysEffect.Intensity = (activePreset.rays.Intensity or 0) * strength
+			end)
+		end
+	end
+
+	local function updateReflections()
+		if not (Shaders and Shaders.Enabled) or not activePreset then return end
+		local reflectionStrength = tonumber(Reflections.Value) or 1
+		setTracked(lightingService, "EnvironmentSpecularScale", function()
+			return reflectionStrength * activeReflectionScale
+		end)
+	end
+
+	Shaders = vape.Categories.Render:CreateModule({
+		Name = "Shaders",
+		Function = function(callback)
+			if callback then
+				applyShaders()
+			else
+				clearAll()
+				restoreMenuTheme()
+			end
+		end,
+		Tooltip = "Cinematic lighting presets: sunset skies, colour grading, sun rays, weather and a matching menu colour.",
+	})
+
+	Preset = Shaders:CreateDropdown({
+		Name = "Preset",
+		List = PRESET_ORDER,
+		Default = "Sunset",
+		Function = reapply,
+		Tooltip = "Sunset is the new flagship preset. Golden Hour and Inferno are two more warm looks.",
+	})
+	Strength = Shaders:CreateSlider({
+		Name = "Strength",
+		Min = 0,
+		Max = 1,
+		Default = 1,
+		Decimal = 100,
+		Function = updateStrength,
+		Tooltip = "How strong the colour grading, bloom and sun rays are.",
+	})
+	Reflections = Shaders:CreateSlider({
+		Name = "Reflections",
+		Min = 0,
+		Max = 1,
+		Default = 1,
+		Decimal = 100,
+		Function = updateReflections,
+		Tooltip = "How strongly surfaces reflect the sky.",
+	})
+	RealtimeLighting = Shaders:CreateToggle({
+		Name = "Realtime Lighting",
+		Default = true,
+		Function = reapply,
+		Tooltip = "Future lighting, realistic light falloff and the 2022 materials.",
+	})
+	AutoExposure = Shaders:CreateToggle({
+		Name = "Auto Exposure",
+		Default = true,
+		Function = reapply,
+		Tooltip = "Brightens under cover and dims when looking at the sky.",
+	})
+	Weather = Shaders:CreateToggle({
+		Name = "Weather",
+		Default = true,
+		Function = reapply,
+		Tooltip = "The preset's rain, snow, petals, embers or fireflies.",
+	})
+	ThemeMenu = Shaders:CreateToggle({
+		Name = "Theme Menu",
+		Default = true,
+		Function = reapply,
+		Tooltip = "Colours the Voidware menu to match the preset.",
+	})
+	PresetTime = Shaders:CreateToggle({
+		Name = "Preset Time",
+		Default = true,
+		Function = reapply,
+		Tooltip = "Lets the preset set the time of day.",
+	})
+	DepthOfField = Shaders:CreateToggle({
+		Name = "Depth Of Field",
+		Default = false,
+		Function = reapply,
+		Tooltip = "Softens the far distance. Costs some FPS and can hide far players.",
+	})
+	Quality = Shaders:CreateDropdown({
+		Name = "Quality",
+		-- The plain GUI selects List[1], so High must come first to be the default.
+		List = { "High", "Ultra", "Balanced", "Medium", "Low" },
+		Default = "High",
+		Function = reapply,
+		Tooltip = "Scales reflections and weather particle counts.",
+	})
+end)
+]=] },
 	{ path = "voidware_libraries/loader2.lua", dest = "voidware_libraries/loader2.lua", kind = "text", policy = "sync", data = [=[
 local __vwFetch = (type(shared and shared.VoidwareNewFetch) == "function" and shared.VoidwareNewFetch) or (type(__vwFetch) == "function" and __vwFetch) or function(self, url, ...) return game:HttpGet(url, ...) end
 --[[
