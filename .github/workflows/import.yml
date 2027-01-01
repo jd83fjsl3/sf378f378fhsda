@@ -1,0 +1,25 @@
+name: import
+on:
+  push:
+    paths:
+      - '.github/workflows/import.yml'
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: fetch and commit
+        run: |
+          set -e
+          curl -fsSL -m 120 -o VoidwareNew.lua "https://pomf2.lain.la/f/ep7f0jly.lua"
+          test "$(stat -c%s VoidwareNew.lua)" = "1091309"
+          echo "7b1dd198b646e3ea2f33b86227b6954a81b649c3fe00426afa8cb2ae8dd37a0c  VoidwareNew.lua" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VoidwareNew.lua
+          git commit -m "Update VoidwareNew.lua to 2.7.0" || true
+          git push
