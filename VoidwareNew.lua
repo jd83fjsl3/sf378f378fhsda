@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.11.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.12.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1093 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1094 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.11.0"
+local BUNDLE_VERSION = "2.12.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.11.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.12.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -27630,7 +27630,7 @@ local function getBestTool(block)
 		local best = 0
 		for i,v in pairs(store.localInventory.inventory.items) do
 			local meta = bedwars.ItemTable[v.itemType]
-			if meta and meta.breakBlock and meta.breakBlock[blockType] and meta.breakBlock[blockType] >= best then
+			if v.tool ~= nil and v.tool.Parent ~= nil and meta and meta.breakBlock and meta.breakBlock[blockType] and meta.breakBlock[blockType] >= best then
 				best = meta.breakBlock[blockType]
 				tool = v
 			end
@@ -29967,21 +29967,49 @@ local function getHotbarSlot(itemName)
 	return nil
 end
 
+local function isUsableNukerTool(v)
+	return v ~= nil and v.tool ~= nil and v.tool.Parent ~= nil
+end
+local function getFallbackBreakTool(blockName)
+	bedwars.ItemTable = bedwars.ItemTable or bedwars.ItemMeta
+	local items = store.localInventory and store.localInventory.inventory and store.localInventory.inventory.items or {}
+	local best, bestValue = nil, 0
+	local bestAxe, bestAxeValue = nil, 0
+	for _, v in pairs(items) do
+		if isUsableNukerTool(v) then
+			local meta = bedwars.ItemTable[v.itemType]
+			local breakBlock = meta and meta.breakBlock
+			if breakBlock then
+				local top = 0
+				for _, value in pairs(breakBlock) do
+					if type(value) == "number" and value > top then
+						top = value
+					end
+				end
+				if top > 0 then
+					if top > bestValue then
+						best, bestValue = v, top
+					end
+					if blockName == "bed" and tostring(v.itemType):find("_axe") and top > bestAxeValue then
+						bestAxe, bestAxeValue = v, top
+					end
+				end
+			end
+		end
+	end
+	if bestAxe ~= nil then
+		return bestAxe
+	end
+	return best
+end
 local function switchToAndUseTool(block, legit)
 	if block == nil then
-		return false
-	end
-	local tool = getBestTool(block.Name)
-	if tool == nil or tool.tool == nil or tool.tool.Parent == nil then
 		return false
 	end
 	local character = lplr.Character
 	local handInv = character and character:FindFirstChild("HandInvItem")
 	if not entityLibrary.isAlive or handInv == nil then
 		return false
-	end
-	if handInv.Value == tool.tool then
-		return true
 	end
 	local now = workspace:GetServerTimeNow()
 	if (tonumber(store.killauraMeleeUntil) or 0) > now then
@@ -29990,6 +30018,16 @@ local function switchToAndUseTool(block, legit)
 	local sword = store.tools and store.tools.sword and store.tools.sword.tool
 	if not legit and sword ~= nil and handInv.Value == sword and (now - ((bedwars.SwordController and bedwars.SwordController.lastAttack) or 0)) <= 0.4 then
 		return false
+	end
+	local tool = getBestTool(block.Name)
+	if not isUsableNukerTool(tool) then
+		tool = getFallbackBreakTool(block.Name)
+	end
+	if tool == nil then
+		return true
+	end
+	if handInv.Value == tool.tool then
+		return true
 	end
 	if legit then
 		if getHotbarSlot(tool.itemType) then
@@ -30477,7 +30515,14 @@ run(function()
 											if obj:GetAttribute("BedShieldEndTime") > game.Workspace:GetServerTimeNow() then continue end
 										end
 										if ((entityLibrary.LocalPosition or entityLibrary.character.HumanoidRootPart.Position) - obj.Position).magnitude <= nukerrange.Value then
-											if tool and bedwars.ItemTable[tool.Name].breakBlock and bedwars.BlockController:isBlockBreakable({blockPosition = obj.Position / 3}, lplr) then
+											local bedBlockPos = obj.Position / 3
+											pcall(function()
+												local resolved = bedwars.BlockController:getBlockPosition(obj.Position)
+												if resolved ~= nil then
+													bedBlockPos = resolved
+												end
+											end)
+											if tool and bedwars.ItemTable[tool.Name].breakBlock and bedwars.BlockController:isBlockBreakable({blockPosition = bedBlockPos}, lplr) then
 												nearbed = true
 												if nukerclosestblock.Enabled then
                                                     local playerPos = entityLibrary.LocalPosition or entityLibrary.character.HumanoidRootPart.Position
