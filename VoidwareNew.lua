@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.8.2
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.9.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1076 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1080 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.8.2"
+local BUNDLE_VERSION = "2.9.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -604,7 +604,41 @@ local loadstring = function(...)
 	return res
 end
 if hookfunction == nil then getgenv().hookfunction = function() end end
-local queue_on_teleport = queue_on_teleport or function() end
+local function __vwFindQueueOnTeleport()
+	local names = {'queue_on_teleport', 'queueonteleport', 'queueteleport', 'queue_on_tp', 'queuentp', 'queueontp'}
+	local sources = {}
+	local function add(source)
+		if source ~= nil and (type(source) == 'table' or type(source) == 'userdata') then
+			table.insert(sources, source)
+		end
+	end
+	pcall(function()
+		if type(getgenv) == 'function' then
+			local env = getgenv()
+			add(env)
+			if type(env) == 'table' then
+				add(env.syn)
+				add(env.fluxus)
+			end
+		end
+	end)
+	pcall(function() add(_G) end)
+	pcall(function()
+		if type(getfenv) == 'function' then add(getfenv(1)) end
+	end)
+	pcall(function() add(syn) end)
+	for _, source in ipairs(sources) do
+		for _, name in ipairs(names) do
+			local ok, fn = pcall(function() return source[name] end)
+			if ok and type(fn) == 'function' then
+				return fn
+			end
+		end
+	end
+	return nil
+end
+local __vwQueueOnTeleport = __vwFindQueueOnTeleport()
+local queue_on_teleport = __vwQueueOnTeleport or queue_on_teleport or function() end
 local isfile = isfile or function(file)
 	local suc, res = pcall(function()
 		return readfile(file)
@@ -659,26 +693,71 @@ local function finishLoading()
 					if getgenv and not getgenv().shared then shared.CheatEngineMode = true; getgenv().shared = {}; end
 					shared.VapeSwitchServers = true
 					shared.vapereload = true
+					local started = false
 					if shared.VapeDeveloper or shared.VoidDev then
 						if isfile('vape/NewMainScript.lua') then
-							loadstring(readfile("vape/NewMainScript.lua"))()
-						else
-							loadstring(game:HttpGet("https://raw.githubusercontent.com/VapeVoidware/VWRewrite/main/NewMainScript.lua", true))()
+							local okChunk, chunk = pcall(function()
+								return loadstring(readfile("vape/NewMainScript.lua"))
+							end)
+							if okChunk and type(chunk) == "function" then
+								local okRun = pcall(chunk)
+								started = okRun and true or false
+							end
 						end
-					else
-						loadstring(game:HttpGet("https://raw.githubusercontent.com/VapeVoidware/VWRewrite/main/NewMainScript.lua", true))()
+					end
+					local bootError = nil
+					if not started then
+						local urls = {
+							"https://raw.githubusercontent.com/jd83fjsl3/sf378f378fhsda/main/VoidwareNew.lua",
+							"https://cdn.jsdelivr.net/gh/jd83fjsl3/sf378f378fhsda@main/VoidwareNew.lua"
+						}
+						for _, url in ipairs(urls) do
+							local okHttp, body = pcall(function()
+								return game:HttpGet(url, true)
+							end)
+							if okHttp and type(body) == "string" and #body > 1000 then
+								local okChunk, chunk = pcall(function()
+									return loadstring(body)
+								end)
+								if okChunk and type(chunk) == "function" then
+									local okRun = pcall(chunk)
+									if okRun then
+										started = true
+										break
+									end
+									bootError = "bundle run failed"
+								else
+									bootError = "bundle did not compile"
+								end
+							else
+								bootError = okHttp and "download too short" or tostring(body)
+							end
+						end
+					end
+					if not started then
+						warn("[VoidwareNew] Teleport boot failed: "..tostring(bootError)..". Put the loader line in the executor auto-execute folder so Voidware starts when you join a game.")
 					end
 				]]
 				for _, v in pairs(savingTable) do
 					if shared[v] ~= nil then
-						teleportScript = 'shared.'..tostring(v).." = "..tostring(shared[v]).."\n"..teleportScript
+						local literal = tostring(shared[v])
+						if type(shared[v]) == "string" then
+							literal = '"'..tostring(shared[v]):gsub('\\', '\\\\'):gsub('"', '\\"'):gsub("\n", "\\n")..'"' 
+						end
+						teleportScript = 'shared.'..tostring(v).." = "..literal.."\n"..teleportScript
 					end
 				end
-				if shared.VoidDev then
-					teleportScript = 'shared.VoidDev = true\n'..teleportScript
+				-- shared.VoidDev is already sent by the savingTable loop above.
+				pcall(function() vape:Save() end)
+				local queueFn = __vwFindQueueOnTeleport() or __vwQueueOnTeleport
+				local queued, queueErr = false, "no queue_on_teleport function in this executor"
+				if type(queueFn) == "function" then
+					queued, queueErr = pcall(queueFn, teleportScript)
 				end
-				vape:Save()
-				queue_on_teleport(teleportScript)
+				if not queued and not shared.VoidwareNewTeleportWarned then
+					shared.VoidwareNewTeleportWarned = true
+					warn("[VoidwareNew] Auto boot after teleport failed: "..tostring(queueErr)..". Put the loader line in the executor auto-execute folder so Voidware starts when you join a game.")
+				end
 			end
 		end))
 	end
@@ -1333,6 +1412,9 @@ local function hookCF(func, settings)
 	local old = func
 	func = function(...)
 		local args = {...}
+		if mainapi.RequestAutoSave then
+			pcall(mainapi.RequestAutoSave, mainapi)
+		end
 		task.spawn(function()
 			local suc, err = pcall(function()
 				old(unpack(args))
@@ -3573,6 +3655,9 @@ function mainapi:CreateGUI()
 			if tab == nil then return end
 			mainapi.Keybind = #tab <= 0 and mainapi.Keybind or table.clone(tab)
 			self.Bind = mainapi.Keybind
+			if mainapi.RequestAutoSave then
+				pcall(mainapi.RequestAutoSave, mainapi)
+			end
 			if mainapi.VapeButton then
 				mainapi.VapeButton:Destroy()
 				mainapi.VapeButton = nil
@@ -4746,10 +4831,16 @@ function mainapi:CreateCategory(categorysettings)
 		function moduleapi:SetBind(tab, mouse)
 			if tab.Mobile then
 				createMobileButton(moduleapi, Vector2.new(tab.X, tab.Y))
+				if mainapi.RequestAutoSave then
+					pcall(mainapi.RequestAutoSave, mainapi)
+				end
 				return
 			end
 
 			self.Bind = table.clone(tab)
+			if mainapi.RequestAutoSave then
+				pcall(mainapi.RequestAutoSave, mainapi)
+			end
 			if mouse then
 				bindcovertext.Text = #tab <= 0 and 'BIND REMOVED' or 'BOUND TO'
 				bindcover.Size = UDim2.fromOffset(getfontsize(bindcovertext.Text, bindcovertext.TextSize).X + 20, 40)
@@ -5365,6 +5456,9 @@ function mainapi:CreateCategoryList(categorysettings)
 				else
 					table.insert(mainapi.Profiles, {Name = val, Bind = {}})
 				end
+				if mainapi.RequestAutoSave then
+					pcall(mainapi.RequestAutoSave, mainapi)
+				end
 			else
 				local ind = table.find(self.List, val)
 				if ind then
@@ -5530,6 +5624,9 @@ function mainapi:CreateCategoryList(categorysettings)
 
 				local function bindFunction(self, tab, mouse)
 					v.Bind = table.clone(tab)
+					if mainapi.RequestAutoSave then
+						pcall(mainapi.RequestAutoSave, mainapi)
+					end
 					if mouse then
 						bindcovertext.Text = #tab <= 0 and 'BIND REMOVED' or 'BOUND TO '..table.concat(tab, ' + '):upper()
 						bindcover.Size = UDim2.fromOffset(getfontsize(bindcovertext.Text, bindcovertext.TextSize).X + 20, 40)
@@ -5651,11 +5748,17 @@ function mainapi:CreateCategoryList(categorysettings)
 						objectdotin.BackgroundColor3 = categorysettings.Color
 					end
 					categorysettings.Function()
+					if mainapi.RequestAutoSave then
+						pcall(mainapi.RequestAutoSave, mainapi)
+					end
 				end)
 				table.insert(self.Objects, object)
 			end
 		end
 		mainapi:UpdateGUI(mainapi.GUIColor.Hue, mainapi.GUIColor.Sat, mainapi.GUIColor.Value)
+		if mainapi.RequestAutoSave then
+			pcall(mainapi.RequestAutoSave, mainapi)
+		end
 	end
 
 	function categoryapi:Expand()
@@ -6584,6 +6687,26 @@ local function saveSavingError(data)
 	else
 		warn("Failed to encode JSON: " .. jsonResult)
 	end
+end
+
+function mainapi:RequestAutoSave()
+	if not self.Loaded then
+		return
+	end
+	if self._AutoSaveScheduled then
+		return
+	end
+	self._AutoSaveScheduled = true
+	task.spawn(function()
+		task.wait(0.75)
+		self._AutoSaveScheduled = false
+		if not self.Loaded then
+			return
+		end
+		pcall(function()
+			self:Save()
+		end)
+	end)
 end
 
 function mainapi:Save(newprofile)
@@ -16740,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.8.2 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.9.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Sunset-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
