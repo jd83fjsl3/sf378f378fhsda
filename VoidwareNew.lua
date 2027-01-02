@@ -1,5 +1,5 @@
 --[[
-	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.16.0
+	VoidwareNew - Roblox script bundle for the new (VWRewrite) Voidware loader 2.17.0
 	Bundle build date: 2026-12-31
 
 	Credit: Voidware https://github.com/VapeVoidware/VWRewrite (maintained by Erchobg and contributors)
@@ -67,7 +67,7 @@
 	   other request calls the real game:HttpGet.
 
 	CONTENTS OF THIS BUILD
-	- 17 files, 1116 KB raw (17 text/Lua entries, 0 base64 entries).
+	- 17 files, 1119 KB raw (17 text/Lua entries, 0 base64 entries).
 	- Small default build. Embedded plain-Lua VWRewrite files: NewMainScript.lua, main.lua, guis/new.lua, games/universal.lua, games/6872274481.lua, games/VW6872265039.lua. Other VWRewrite files (libraries/, other games/, loader.lua) load from GitHub when needed (online).
 	- The 98 files under vape/assets/new/*.png (7.6 MB) are not embedded in this build.
 	- Stale cached scripts in vape/games/, vape/guis/, vape/libraries/ and vape/loader.lua are
@@ -104,7 +104,7 @@
 	- Roblox cannot be run here, so the in-game behaviour is untested in this environment.
 ]]
 
-local BUNDLE_VERSION = "2.16.0"
+local BUNDLE_VERSION = "2.17.0"
 local SOURCE_COMMIT = "e7203c387d6ff589863278c53a101f09523fdaa0"
 
 -- ============================================================================
@@ -16863,7 +16863,7 @@ run(function()
 	})
 end)
 -- ============================================================================
--- VoidwareNew 2.16.0 - Shaders (appended to the embedded games/universal.lua)
+-- VoidwareNew 2.17.0 - Shaders (appended to the embedded games/universal.lua)
 --
 -- Real Time-first lighting presets in the Render category. The official VWRewrite
 -- Shaders module uses lighting presets, a skybox, atmosphere, colour grading,
@@ -16877,7 +16877,9 @@ end)
 -- with animated northern lights and a dimmer, cooler look. Build 2.16.0 adds
 -- realistic terrain water that follows the same cycle: clear turquoise water
 -- with gentle waves by day, twilight blue water with warm glints at dusk, and
--- dark moonlit water with slow waves at night.
+-- dark moonlit water with slow waves at night. Build 2.17.0 makes the night
+-- brighter and easier to play in, and rebuilds the northern lights with smooth
+-- camera following, gentler sway, softer curtains and a frame-rate update.
 --
 -- Presets: Real Time (default), Golden Hour, Photoreal, Midnight, Nebula,
 -- Neon City, Storm, Winter, Sakura, Inferno, Noir, Competitive.
@@ -17336,20 +17338,20 @@ run(function()
 		embers = 0.15,
 		dust = 0.35,
 		lighting = {
-			Brightness = 1.15,
-			Ambient = RGB(14, 20, 42),
-			OutdoorAmbient = RGB(42, 58, 110),
-			ColorShift_Top = RGB(120, 150, 235),
-			ColorShift_Bottom = RGB(6, 8, 26),
+			Brightness = 2.2,
+			Ambient = RGB(86, 104, 152),
+			OutdoorAmbient = RGB(134, 156, 204),
+			ColorShift_Top = RGB(158, 190, 252),
+			ColorShift_Bottom = RGB(32, 46, 86),
 			ShadowSoftness = 0.22,
-			ExposureCompensation = 0.32,
+			ExposureCompensation = 0.6,
 		},
-		atmosphere = { Density = 0.42, Offset = 0.14, Color = RGB(26, 44, 92), Decay = RGB(8, 12, 34), Glare = 0, Haze = 1 },
-		clouds = { Cover = 0.38, Density = 0.3, Color = RGB(22, 32, 62) },
-		grade = { Brightness = 0.02, Contrast = 0.16, Saturation = 0.02, TintColor = RGB(196, 214, 255) },
-		bloom = { Intensity = 0.75, Size = 26, Threshold = 0.9 },
+		atmosphere = { Density = 0.26, Offset = 0.14, Color = RGB(34, 54, 106), Decay = RGB(14, 22, 52), Glare = 0, Haze = 0.8 },
+		clouds = { Cover = 0.34, Density = 0.26, Color = RGB(46, 62, 104) },
+		grade = { Brightness = 0.055, Contrast = 0.05, Saturation = 0.02, TintColor = RGB(198, 216, 255) },
+		bloom = { Intensity = 0.65, Size = 25, Threshold = 1.05 },
 		rays = { Intensity = 0.02, Spread = 0.4 },
-		water = { Color = RGB(7, 22, 54), Glint = RGB(130, 168, 255), Transparency = 0.24, Reflectance = 1, WaveSize = 0.09, WaveSpeed = 7.5 },
+		water = { Color = RGB(12, 36, 78), Glint = RGB(150, 190, 255), Transparency = 0.26, Reflectance = 1, WaveSize = 0.09, WaveSpeed = 7.5 },
 	}
 	-- Keyframe hours: 0-4.6 night, 6.4 dusk, 9-15.6 day, 17.9 the original Sunset
 	-- look, 19.9-24 night. Night factor 1 means full northern lights.
@@ -17442,6 +17444,7 @@ run(function()
 	local weatherParts = {}
 	local lightningEffect = nil
 	local gradeEffect, bloomEffect, raysEffect
+	local auroraConnection = nil
 	local activePreset = nil
 	local activeReflectionScale = 1
 	local themeActive = false
@@ -17539,6 +17542,10 @@ run(function()
 
 	local function clearAll()
 		generation = generation + 1
+		if auroraConnection then
+			pcall(function() auroraConnection:Disconnect() end)
+			auroraConnection = nil
+		end
 		weatherParts = {}
 		lightningEffect = nil
 		gradeEffect, bloomEffect, raysEffect = nil, nil, nil
@@ -17846,14 +17853,16 @@ run(function()
 			Size = Vector3.new(1, 1, 1),
 		}, workspace)
 		local auroraCurtains = {}
+		-- Curtains sit in the upper sky (bases 86-104 studs above the camera,
+		-- tops about 240-255 studs above it) instead of crossing the game world.
 		local auroraDefs = {
-			{ x = -260, z = 60, baseY = -70, height = 170, width = 90, topWidth = 62, sway = 18, drift = 30, speed = 0.42, phase = 0.0, colors = { RGB(70, 255, 160), RGB(60, 220, 255), RGB(140, 100, 255) } },
-			{ x = -170, z = 20, baseY = -80, height = 150, width = 78, topWidth = 52, sway = 14, drift = 24, speed = 0.55, phase = 1.1, colors = { RGB(90, 255, 140), RGB(80, 240, 230), RGB(160, 120, 255) } },
-			{ x = -80, z = 70, baseY = -60, height = 185, width = 100, topWidth = 68, sway = 22, drift = 36, speed = 0.37, phase = 2.3, colors = { RGB(60, 245, 185), RGB(80, 210, 255), RGB(125, 95, 255) } },
-			{ x = 10, z = 30, baseY = -85, height = 160, width = 84, topWidth = 56, sway = 16, drift = 28, speed = 0.48, phase = 3.4, colors = { RGB(80, 255, 150), RGB(70, 230, 250), RGB(150, 110, 255) } },
-			{ x = 100, z = 80, baseY = -75, height = 175, width = 94, topWidth = 64, sway = 20, drift = 32, speed = 0.4, phase = 4.2, colors = { RGB(70, 250, 170), RGB(65, 215, 255), RGB(135, 100, 255) } },
-			{ x = 190, z = 25, baseY = -70, height = 155, width = 80, topWidth = 54, sway = 15, drift = 26, speed = 0.52, phase = 5.1, colors = { RGB(95, 255, 145), RGB(75, 235, 240), RGB(155, 115, 255) } },
-			{ x = 270, z = 65, baseY = -80, height = 165, width = 88, topWidth = 58, sway = 17, drift = 30, speed = 0.45, phase = 0.7, colors = { RGB(65, 248, 180), RGB(70, 220, 255), RGB(145, 105, 255) } },
+			{ x = -240, z = 55, baseY = -18, height = 150, width = 54, topWidth = 36, sway = 10, drift = 16, speed = 0.34, phase = 0.0, colors = { RGB(82, 245, 178), RGB(70, 214, 242), RGB(140, 112, 244) } },
+			{ x = -160, z = 25, baseY = -8, height = 145, width = 48, topWidth = 32, sway = 8, drift = 13, speed = 0.42, phase = 1.1, colors = { RGB(96, 242, 156), RGB(84, 226, 232), RGB(154, 126, 248) } },
+			{ x = -80, z = 65, baseY = -24, height = 168, width = 60, topWidth = 40, sway = 12, drift = 19, speed = 0.3, phase = 2.3, colors = { RGB(72, 232, 190), RGB(88, 202, 244), RGB(132, 108, 248) } },
+			{ x = 0, z = 35, baseY = -12, height = 150, width = 50, topWidth = 34, sway = 9, drift = 15, speed = 0.38, phase = 3.4, colors = { RGB(90, 245, 166), RGB(78, 220, 242), RGB(148, 118, 246) } },
+			{ x = 80, z = 70, baseY = -20, height = 160, width = 56, topWidth = 38, sway = 11, drift = 17, speed = 0.32, phase = 4.2, colors = { RGB(78, 238, 184), RGB(72, 208, 242), RGB(136, 108, 246) } },
+			{ x = 160, z = 30, baseY = -6, height = 144, width = 48, topWidth = 32, sway = 8, drift = 14, speed = 0.4, phase = 5.1, colors = { RGB(100, 242, 160), RGB(82, 224, 236), RGB(152, 122, 248) } },
+			{ x = 240, z = 60, baseY = -16, height = 154, width = 52, topWidth = 35, sway = 10, drift = 16, speed = 0.36, phase = 0.7, colors = { RGB(76, 234, 192), RGB(78, 210, 244), RGB(142, 114, 246) } },
 		}
 		for _, def in ipairs(auroraDefs) do
 			local baseAttach = Instance.new("Attachment")
@@ -17867,9 +17876,9 @@ run(function()
 			beam.Attachment0 = baseAttach
 			beam.Attachment1 = topAttach
 			beam.FaceCamera = true
-			beam.LightEmission = 1
+			beam.LightEmission = 0.85
 			beam.LightInfluence = 0
-			beam.Segments = 6
+			beam.Segments = 12
 			pcall(function()
 				beam.Color = ColorSequence.new({
 					ColorSequenceKeypoint.new(0, def.colors[1]),
@@ -17882,10 +17891,13 @@ run(function()
 			beam.Width1 = def.topWidth
 			beam.Enabled = false
 			beam.Parent = auroraAnchor
-			auroraCurtains[#auroraCurtains + 1] = { Base = baseAttach, Top = topAttach, Beam = beam, Def = def }
+			auroraCurtains[#auroraCurtains + 1] = { Base = baseAttach, Top = topAttach, Beam = beam, Def = def, Fade = -1 }
 		end
 
-		local function updateAurora(night, camera)
+		local auroraPos, auroraLook = nil, nil
+		local auroraShown = false
+		local auroraNight = 0
+		local function updateAurora(night, camera, dt)
 			if not camera then return end
 			local frame = camera.CFrame
 			local look = frame.LookVector
@@ -17895,33 +17907,73 @@ run(function()
 			end
 			flat = flat.Unit
 			local anchorPos = frame.Position + flat * 300 + Vector3.new(0, 110, 0)
+			local step = tonumber(dt)
+			if not step or step <= 0 or step > 0.25 then step = 0.2 end
+			local alpha = 1 - math.exp(-step * 9)
+			if not auroraPos then
+				auroraPos = anchorPos
+				auroraLook = flat
+			else
+				auroraPos = Vector3.new(
+					auroraPos.X + (anchorPos.X - auroraPos.X) * alpha,
+					auroraPos.Y + (anchorPos.Y - auroraPos.Y) * alpha,
+					auroraPos.Z + (anchorPos.Z - auroraPos.Z) * alpha
+				)
+				auroraLook = Vector3.new(
+					auroraLook.X + (flat.X - auroraLook.X) * alpha,
+					0,
+					auroraLook.Z + (flat.Z - auroraLook.Z) * alpha
+				)
+				if auroraLook.Magnitude < 0.01 then
+					auroraLook = flat
+				else
+					auroraLook = auroraLook.Unit
+				end
+			end
 			pcall(function()
-				auroraAnchor.CFrame = CFrame.lookAt(anchorPos, anchorPos + flat)
+				auroraAnchor.CFrame = CFrame.lookAt(auroraPos, auroraPos + auroraLook)
 			end)
 			local now = os.clock()
-			local nightAmount = tonumber(night) or 0
-			local fade = math.max(1 - nightAmount, 0)
+			local nightAmount = clampNumber(tonumber(night) or 0, 0, 1)
 			local visible = nightAmount > 0.02
+			if not visible then
+				if auroraShown then
+					for _, item in ipairs(auroraCurtains) do
+						pcall(function() item.Beam.Enabled = false end)
+					end
+					auroraShown = false
+				end
+				return
+			end
+			auroraShown = true
+			local fade = 1 - nightAmount
 			local scale = 0.45 + 0.55 * nightAmount
+			local function faded(base)
+				return 1 - (1 - base) * nightAmount
+			end
 			for _, item in ipairs(auroraCurtains) do
 				local def = item.Def
 				local phase = now * def.speed + def.phase
-				local shift = math.sin(phase * 0.35 + def.phase) * def.drift
+				local shift = math.sin(phase * 0.3 + def.phase) * def.drift
 				local wx = math.sin(phase) * def.sway
-				local wz = math.cos(phase * 0.6 + def.phase) * def.sway * 0.5
-				local wave = 0.82 + 0.18 * math.sin(phase * 0.5 + 1)
+				local wz = math.cos(phase * 0.55 + def.phase) * def.sway * 0.35
+				local wave = 0.88 + 0.12 * math.sin(phase * 0.45 + 1)
 				pcall(function()
 					item.Base.Position = Vector3.new(def.x + shift - wx * 0.3, def.baseY, def.z)
 					item.Top.Position = Vector3.new(def.x + shift + wx, def.baseY + def.height, def.z + wz)
 					item.Beam.Width0 = def.width * wave * scale
-					item.Beam.Width1 = def.topWidth * (0.82 + 0.18 * math.sin(phase * 0.4 + 2)) * scale
-					item.Beam.Transparency = NumberSequence.new({
-						NumberSequenceKeypoint.new(0, math.min(0.15 + fade, 1)),
-						NumberSequenceKeypoint.new(0.35, math.min(0.38 + fade, 1)),
-						NumberSequenceKeypoint.new(0.7, math.min(0.55 + fade, 1)),
-						NumberSequenceKeypoint.new(1, math.min(0.92 + fade, 1)),
-					})
-					item.Beam.Enabled = visible
+					item.Beam.Width1 = def.topWidth * (0.88 + 0.12 * math.sin(phase * 0.4 + 2)) * scale
+					if math.abs((item.Fade or -1) - fade) > 0.004 or item.Beam.Enabled ~= visible then
+						item.Fade = fade
+						item.Beam.Transparency = NumberSequence.new({
+							NumberSequenceKeypoint.new(0, faded(0.42)),
+							NumberSequenceKeypoint.new(0.12, faded(0.26)),
+							NumberSequenceKeypoint.new(0.5, faded(0.5)),
+							NumberSequenceKeypoint.new(0.82, faded(0.78)),
+							NumberSequenceKeypoint.new(1, faded(0.97)),
+						})
+					end
+					item.Beam.Enabled = true
 				end)
 			end
 		end
@@ -18017,6 +18069,7 @@ run(function()
 		local startState = sampleSunsetCycle(startClock)
 		applyPhase(startState, startClock)
 		setTracked(lightingService, "ExposureCompensation", startState.lighting.ExposureCompensation)
+		auroraNight = startState.night
 		updateAurora(startState.night, workspace.CurrentCamera)
 
 		if ThemeMenu.Enabled then
@@ -18026,12 +18079,44 @@ run(function()
 		end
 
 		local loopGeneration = generation
+		-- Smooth aurora: follow the camera and sway at up to 30 FPS instead of
+		-- snapping the curtains every 0.2 seconds with the lighting loop.
+		local runService = nil
+		pcall(function() runService = game:GetService("RunService") end)
+		if runService then
+			local accumulator = 0
+			local function onAuroraFrame(dt)
+				if generation ~= loopGeneration or not Shaders.Enabled then return end
+				accumulator = accumulator + (tonumber(dt) or 0)
+				if accumulator < 0.033 then return end
+				local stepTime = accumulator
+				accumulator = 0
+				local camera = workspace.CurrentCamera
+				if camera then
+					updateAurora(auroraNight, camera, stepTime)
+				end
+			end
+			-- RenderStepped is best on the client; Heartbeat is the fallback if an
+			-- executor does not provide RenderStepped.
+			for _, eventName in ipairs({ "RenderStepped", "Heartbeat" }) do
+				local signal = runService[eventName]
+				if signal then
+					local okConnect, connection = pcall(function() return signal:Connect(onAuroraFrame) end)
+					if okConnect and connection then
+						auroraConnection = connection
+						break
+					end
+				end
+			end
+		end
+
 		task.spawn(function()
 			local appliedExposure = nil
 			while generation == loopGeneration and Shaders.Enabled do
 				pcall(function()
 					local clock = clockNow()
 					local state = sampleSunsetCycle(clock)
+					auroraNight = state.night
 					applyPhase(state, clock)
 					local camera = workspace.CurrentCamera
 					if camera then
@@ -18074,7 +18159,9 @@ run(function()
 								item.Part.CFrame = CFrame.new(frame.Position + Vector3.new(0, item.Offset, 0))
 							end)
 						end
-						updateAurora(state.night, camera)
+						if not auroraConnection then
+							updateAurora(state.night, camera)
+						end
 					end
 				end)
 				task.wait(0.2)
